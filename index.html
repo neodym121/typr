@@ -17,7 +17,7 @@
             <img class="brand-mark" src="/assets/logo.svg" width="30" height="30" alt="" />
             <span class="brand-title">
               <span class="brand-name">Typr</span>
-              <span class="brand-version" id="version-text">v3.7.1</span>
+              <span class="brand-version" id="version-text">v3.8.0</span>
             </span>
           </div>
           <div id="status" data-state="ready" role="status" aria-live="polite">
@@ -662,9 +662,15 @@
         </section>
 
         <section id="section-history" class="page">
-          <header class="page-head">
-            <h1 class="page-title" data-i18n="history.title">History</h1>
-            <p class="page-lead" data-i18n="history.desc">Your latest dictations: what speech recognition heard and what post-processing made of it</p>
+          <header class="page-head history-head">
+            <div>
+              <h1 class="page-title" data-i18n="history.title">History</h1>
+              <p class="page-lead" data-i18n="history.desc">Your latest dictations: what speech recognition heard and what post-processing made of it</p>
+            </div>
+            <button type="button" class="btn btn-secondary" id="history-open-folder">
+              <i data-icon="folder-open" data-size="14"></i>
+              <span data-i18n="history.openFolder">Open</span>
+            </button>
           </header>
           <div class="history-toolbar">
             <div class="card history-keep">

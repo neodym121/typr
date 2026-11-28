@@ -1,7 +1,9 @@
 //! History: the latest dictations with what speech recognition heard and
 //! what post-processing made of it, kept in history.json in the config
 //! folder. The oldest entries go once the limit (Settings → historyLimit)
-//! is reached. Entries made from an uploaded file keep its name.
+//! is reached; the limit 0 (Off) keeps dictations out (uploaded files are
+//! still added) and what is already there stays. Entries made from an
+//! uploaded file keep its name.
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -12,8 +14,9 @@ use tauri::{AppHandle, Emitter};
 
 use crate::settings::{Engine, Settings};
 
-/// The choices History offers for how many entries it keeps
-pub const LIMITS: &[usize] = &[5, 10, 20];
+/// The choices History offers for how many entries it keeps; 0 is Off:
+/// new entries aren't kept, the ones already there stay
+pub const LIMITS: &[usize] = &[0, 5, 10, 20];
 pub const DEFAULT_LIMIT: usize = 20;
 /// The folder of the recordings, next to history.json
 pub const AUDIO_DIR: &str = "history-audio";
@@ -129,9 +132,11 @@ fn save(dir: &Path, entries: &[Entry]) -> Result<(), String> {
 }
 
 /// Keeps the newest `limit` entries and removes the recordings of the rest.
+/// The limit 0 (Off) keeps everything: dictations are kept away by their
+/// caller, an uploaded file is still added.
 fn keep_newest(entries: &mut Vec<Entry>, limit: usize, dir: Option<&Path>) {
     let limit = normalize_limit(limit);
-    if entries.len() <= limit {
+    if limit == 0 || entries.len() <= limit {
         return;
     }
     let dropped: Vec<Entry> = entries.drain(..entries.len() - limit).collect();
@@ -149,6 +154,11 @@ pub fn trim(entries: &mut Vec<Entry>, limit: usize) {
 
 fn audio_folder(dir: &Path) -> PathBuf {
     dir.join(AUDIO_DIR)
+}
+
+/// The folder the recordings are kept in, once the history is loaded.
+pub fn audio_dir() -> Option<PathBuf> {
+    DIR.get().map(|dir| audio_folder(dir))
 }
 
 fn remove_audio(dir: &Path, entry: &Entry) {
@@ -173,7 +183,7 @@ fn write_audio(dir: &Path, id: u64, audio: &Audio) -> Option<String> {
 }
 
 /// Reads the history of `dir` and drops what is over `limit`. Called once at
-/// start, before anything can be added.
+/// start, before anything can be added. The limit 0 (Off) keeps everything.
 pub fn init(dir: PathBuf, limit: usize) {
     let mut entries = load(&dir);
     let before = entries.len();
@@ -234,7 +244,8 @@ fn emit(app: &AppHandle, entries: &[Entry]) {
 }
 
 /// Adds an entry with its recording, drops the oldest ones over `limit` and
-/// tells the window.
+/// tells the window. The limit 0 (Off) trims nothing: dictations are kept
+/// away by their caller, an uploaded file is still added.
 pub fn add(app: &AppHandle, mut entry: Entry, audio: Option<Audio>, limit: usize) -> Vec<Entry> {
     let entries = {
         let mut entries = lock();
@@ -283,8 +294,11 @@ pub fn set_processed(app: &AppHandle, id: u64, processed: String) -> Option<Vec<
 }
 
 /// The limit changed: drops what is over it, with their recordings, and
-/// tells the window.
+/// tells the window. The limit 0 (Off) keeps what is already there.
 pub fn set_limit(app: &AppHandle, limit: usize) -> Vec<Entry> {
+    if normalize_limit(limit) == 0 {
+        return entries();
+    }
     let entries = {
         let mut entries = lock();
         keep_newest(&mut entries, limit, DIR.get().map(PathBuf::as_path));
@@ -344,12 +358,20 @@ mod tests {
 
     #[test]
     fn test_the_limit_choices() {
+        assert_eq!(normalize_limit(0), 0);
         assert_eq!(normalize_limit(1), 5);
         assert_eq!(normalize_limit(5), 5);
         assert_eq!(normalize_limit(6), 10);
         assert_eq!(normalize_limit(10), 10);
         assert_eq!(normalize_limit(11), 20);
         assert_eq!(normalize_limit(30), 20);
+    }
+
+    #[test]
+    fn test_the_limit_off_keeps_everything() {
+        let mut entries: Vec<Entry> = (1..=3).map(|n| entry(n, "text")).collect();
+        trim(&mut entries, 0);
+        assert_eq!(entries.len(), 3);
     }
 
     #[test]

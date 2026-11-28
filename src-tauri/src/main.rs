@@ -611,6 +611,24 @@ async fn postprocess_history_entry(
     history::set_processed(&app, id, processed).ok_or_else(|| "This History entry is gone".to_string())
 }
 
+/// Opens the folder of the History recordings in Explorer, creating it if it
+/// isn't there yet.
+#[tauri::command]
+async fn open_history_folder() -> Result<(), String> {
+    let dir = history::audio_dir().ok_or_else(|| "History isn't loaded yet".to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create {}: {}", dir.display(), e))?;
+    match std::process::Command::new("explorer").arg(&dir).spawn() {
+        Ok(_) => {
+            log::info!("Opened the recordings folder {}", dir.display());
+            Ok(())
+        }
+        Err(e) => {
+            log::warn!("Failed to open the recordings folder {}: {}", dir.display(), e);
+            Err(format!("Failed to open {}: {}", dir.display(), e))
+        }
+    }
+}
+
 /// Transcribes an uploaded audio file with the engine chosen in Engine
 /// settings and puts it at the top of History. `data` is the file, base64.
 /// The window converts MP3/Opus to WAV for engines that need it and marks
@@ -1140,6 +1158,7 @@ fn main() {
             get_autostart, set_autostart, get_update, check_for_updates, open_link,
             // History
             get_history, get_history_audio, delete_history_entry, postprocess_history_entry, transcribe_history_file,
+            open_history_folder,
             // Local recognition
             local_status, local_download_model, local_download_runtime, local_cancel_download,
             local_delete_model,

@@ -361,13 +361,16 @@ async fn process(
     }
 
     // History keeps both texts when post-processing ran, even if it changed
-    // nothing; the entry stays even if the paste fails
-    history::add(
-        app,
-        history::Entry::dictation(duration, transcribed, processed, history::model_label(settings)),
-        history_audio,
-        settings.history_limit(),
-    );
+    // nothing; the entry stays even if the paste fails. With the limit 0
+    // (Off) the dictation isn't kept at all, its recording is dropped here
+    if settings.history_limit() > 0 {
+        history::add(
+            app,
+            history::Entry::dictation(duration, transcribed, processed, history::model_label(settings)),
+            history_audio,
+            settings.history_limit(),
+        );
+    }
 
     // So the next dictation doesn't stick to this one
     if settings.append_space {

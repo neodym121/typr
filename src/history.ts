@@ -29,8 +29,8 @@ export interface HistoryHost {
   save: () => void;
 }
 
-/** settings.rs `history::LIMITS` */
-const LIMITS = [5, 10, 20] as const;
+/** settings.rs `history::LIMITS` (0 = Off: nothing new is kept) */
+const LIMITS = [0, 5, 10, 20] as const;
 const DEFAULT_LIMIT = 20;
 /** recorder.rs `MAX_FILE_BYTES` */
 const MAX_FILE_BYTES = 24 * 1024 * 1024;
@@ -50,6 +50,7 @@ const status = document.getElementById("history-status")!;
 const limitSelect = document.getElementById("history-limit") as HTMLSelectElement;
 const uploadButton = document.getElementById("history-upload") as HTMLButtonElement;
 const uploadLabel = document.getElementById("history-upload-label")!;
+const openFolderButton = document.getElementById("history-open-folder") as HTMLButtonElement;
 const fileInput = document.getElementById("history-file") as HTMLInputElement;
 
 let host: HistoryHost | undefined;
@@ -355,7 +356,7 @@ function createEntry(entry: HistoryEntry): HTMLElement {
     meta.append(icon("upload", 12), document.createTextNode(entry.file));
     meta.title = entry.file;
   } else {
-    meta.textContent = entry.duration > 0 ? `${entry.model} · ${formatDuration(entry.duration)}` : entry.model;
+    meta.textContent = entry.model;
     meta.title = meta.textContent;
   }
 
@@ -368,9 +369,9 @@ function createEntry(entry: HistoryEntry): HTMLElement {
 
   const actions = document.createElement("div");
   actions.className = "history-actions";
-  // Only a file has a text of its own to post-process: a dictation already
-  // shows what post-processing made of it
-  if (entry.file) actions.appendChild(actionButton(entry, "postprocess"));
+  // The sparkles runs the text through the Post-processing style again, with
+  // the provider and model chosen right now — handy after changing them
+  actions.appendChild(actionButton(entry, "postprocess"));
   actions.appendChild(actionButton(entry, "delete"));
   end.appendChild(actions);
 
@@ -571,14 +572,14 @@ async function refresh() {
   }
 }
 
+/** The limit choices for the toolbar; 0 shows as "Off" */
+function limitOptions() {
+  return LIMITS.map((value) => new Option(value === 0 ? t("history.off") : String(value), String(value)));
+}
+
 export function initHistory(appHost: HistoryHost) {
   host = appHost;
-  limitSelect.replaceChildren(
-    ...LIMITS.map((value) => {
-      const label = String(value);
-      return new Option(label, label);
-    }),
-  );
+  limitSelect.replaceChildren(...limitOptions());
   enhanceSelect(limitSelect);
   limitSelect.addEventListener("change", () => {
     const limit = Number(limitSelect.value);
@@ -588,6 +589,11 @@ export function initHistory(appHost: HistoryHost) {
   });
 
   uploadButton.addEventListener("click", () => fileInput.click());
+  openFolderButton.addEventListener("click", () => {
+    void invoke("open_history_folder").catch((error) =>
+      showStatus(t("history.openFailed", { error: String(error) }), true),
+    );
+  });
   fileInput.addEventListener("change", () => {
     const file = fileInput.files?.[0];
     fileInput.value = "";
@@ -618,5 +624,9 @@ export function showHistory() {
 /** Texts set from code, after a language switch */
 export function translateHistory() {
   uploadLabel.textContent = t(converting ? "history.converting" : uploading ? "history.uploading" : "history.upload");
+  const selected = limitSelect.value;
+  limitSelect.replaceChildren(...limitOptions());
+  limitSelect.value = selected;
+  syncSelect(limitSelect);
   if (loaded) render();
 }

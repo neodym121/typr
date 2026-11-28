@@ -62,7 +62,7 @@ interface Settings {
   indicatorPosition: string;
   /** "en", "ru", or empty to follow the system */
   language: string;
-  /** How many of the latest dictations History keeps: 5, 10 or 20 */
+  /** How many of the latest dictations History keeps: 5, 10 or 20, or 0 (Off) */
   historyLimit: number;
   postProcess: PostProcessSettings;
   /** Select text and ask about it with the hotkey, or open the window with

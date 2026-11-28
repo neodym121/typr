@@ -576,7 +576,9 @@ pub struct Settings {
     pub indicator_position: IndicatorPosition,
     /// Interface language: "en", "ru", or empty to follow the system
     pub language: String,
-    /// How many of the latest dictations History keeps: 5, 10 or 20
+    /// How many of the latest dictations History keeps: 5, 10 or 20, or 0
+    /// (Off): new dictations aren't kept, uploaded files and the ones
+    /// already there stay
     #[serde(rename = "historyLimit")]
     pub history_limit: usize,
     #[serde(rename = "postProcess")]
@@ -1335,6 +1337,7 @@ mod tests {
 
         // A config from before History, or a value out of the choices
         assert_eq!(Settings::default().history_limit(), 20);
+        assert_eq!(Settings { history_limit: 0, ..Default::default() }.history_limit(), 0);
         assert_eq!(Settings { history_limit: 2, ..Default::default() }.history_limit(), 5);
         assert_eq!(Settings { history_limit: 7, ..Default::default() }.history_limit(), 10);
         assert_eq!(Settings { history_limit: 30, ..Default::default() }.history_limit(), 20);

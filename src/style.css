@@ -480,6 +480,14 @@ button {
   font-size: var(--text-base);
 }
 
+/* History: the recordings folder opens from the title row */
+.history-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
 .group-title {
   font-size: var(--text-small);
   font-weight: 500;
@@ -2072,6 +2080,11 @@ input.log-search {
 
 #history-upload.busy {
   cursor: default;
+}
+
+#history-open-folder {
+  flex: none;
+  margin-top: 1px;
 }
 
 .history-status {
