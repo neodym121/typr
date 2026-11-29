@@ -1,25 +1,17 @@
-<p align="center">
-  <img src="assets/logo.svg" width="96" height="96" alt="Логотип Typr" />
-</p>
+<h3 align="left"><img src="assets/logo.svg" width="48" height="48" alt="Логотип Typr" align="absmiddle" /> Typr</h3>
 
-<h1 align="center">Typr</h1>
-
-<p align="center">
+<p align="left">
   <a href="https://github.com/neodym121/typr/releases/latest"><img src="https://img.shields.io/github/v/release/neodym121/typr?logo=github" alt="release" /></a>
   <a href="https://tauri.app/"><img src="https://img.shields.io/badge/tauri-2-blue?logo=tauri" alt="tauri" /></a>
   <a href="https://slint.dev/"><img src="https://img.shields.io/badge/slint-1.18-blue?logo=slint" alt="slint" /></a>
   <a href="https://github.com/neodym121/typr/blob/main/LICENSE"><img src="https://img.shields.io/github/license/neodym121/typr" alt="license" /></a>
 </p>
 
-<p align="center">
+<p align="left">
   <a href="README.md">English</a> · <b>Русский</b>
 </p>
 
 Typr — лёгкое приложение для голосового ввода на Windows. Нажимаешь глобальный хоткей, говоришь, и распознанный текст вставляется в активное окно. А ещё оно умеет отвечать: спросите ИИ о выделенном тексте или поговорите с ним голосом в маленьком окне у края экрана.
-
-<p align="center">
-  <img src="assets/screenshot-ru.png" width="720" alt="Окно настроек Typr" />
-</p>
 
 ## Возможности
 
@@ -63,6 +55,12 @@ npm run tauri dev
 ```
 
 Сделано на [Tauri 2](https://tauri.app/) (Rust) и чистом TypeScript; окно Quick Ask — на [Slint](https://slint.dev/).
+
+## Скриншот
+
+<p align="left">
+  <img src="assets/screenshot-ru.png" width="720" alt="Окно настроек Typr" />
+</p>
 
 ## Авторы
 

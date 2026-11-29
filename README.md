@@ -1,25 +1,17 @@
-<p align="center">
-  <img src="assets/logo.svg" width="96" height="96" alt="Typr logo" />
-</p>
+<h3 align="left"><img src="assets/logo.svg" width="48" height="48" alt="Typr logo" align="absmiddle" /> Typr</h3>
 
-<h1 align="center">Typr</h1>
-
-<p align="center">
+<p align="left">
   <a href="https://github.com/neodym121/typr/releases/latest"><img src="https://img.shields.io/github/v/release/neodym121/typr?logo=github" alt="release" /></a>
   <a href="https://tauri.app/"><img src="https://img.shields.io/badge/tauri-2-blue?logo=tauri" alt="tauri" /></a>
   <a href="https://slint.dev/"><img src="https://img.shields.io/badge/slint-1.18-blue?logo=slint" alt="slint" /></a>
   <a href="https://github.com/neodym121/typr/blob/main/LICENSE"><img src="https://img.shields.io/github/license/neodym121/typr" alt="license" /></a>
 </p>
 
-<p align="center">
+<p align="left">
   <b>English</b> · <a href="README.ru.md">Русский</a>
 </p>
 
 Typr is a lightweight desktop dictation app for Windows. Press a global hotkey, speak, and the recognized text is pasted into whatever window is active. It can also answer: ask an AI about the text you selected, or chat with it by voice in a small window at the edge of the screen.
-
-<p align="center">
-  <img src="assets/screenshot-en.png" width="720" alt="Typr settings window" />
-</p>
 
 ## Features
 
@@ -63,6 +55,12 @@ npm run tauri dev
 ```
 
 Built with [Tauri 2](https://tauri.app/) (Rust) and vanilla TypeScript; the Quick Ask window with [Slint](https://slint.dev/).
+
+## Screenshot
+
+<p align="left">
+  <img src="assets/screenshot-en.png" width="720" alt="Typr settings window" />
+</p>
 
 ## Credits
 
