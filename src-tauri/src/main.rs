@@ -1182,6 +1182,7 @@ fn main() {
             app.state::<LocalEngine>().attach(app.handle().clone());
             // The latest dictations, kept between runs
             history::init(startup_dir.clone(), startup_settings.history_limit());
+            history::watch_files(app.handle().clone());
             // Parakeet TDT 0.6B v3 became Parakeet Ultra: an old download is
             // removed silently and the new model downloads in its place
             if app.state::<LocalEngine>().remove_retired_model() {

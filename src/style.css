@@ -480,8 +480,9 @@ button {
   font-size: var(--text-base);
 }
 
-/* History: the recordings folder opens from the title row */
-.history-head {
+/* History: the recordings folder opens from the title row; the name must
+   stay clear of the entries' .history-head */
+.page-head.with-action {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -2457,6 +2458,21 @@ input.log-search {
 
 ::-webkit-scrollbar-corner {
   background: transparent;
+}
+
+/* The pages themselves scroll without a scrollbar — the wheel, the touchpad
+   and the keys do the scrolling; the lists (models, dropdowns, the log)
+   keep theirs */
+#content::-webkit-scrollbar,
+.settings-body::-webkit-scrollbar,
+.setup-body::-webkit-scrollbar {
+  display: none;
+}
+
+#content,
+.settings-body,
+.setup-body {
+  scrollbar-width: none;
 }
 
 /* A light veil; the text keeps its colour */

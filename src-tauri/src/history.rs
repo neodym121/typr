@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 
 use crate::settings::{Engine, Settings};
@@ -171,15 +171,51 @@ fn remove_audio(dir: &Path, entry: &Entry) {
     }
 }
 
-/// Writes the recording of `id` and answers its file name.
-fn write_audio(dir: &Path, id: u64, audio: &Audio) -> Option<String> {
+/// Writes the recording under `name`.
+fn write_audio(dir: &Path, name: &str, audio: &Audio) -> bool {
     let folder = audio_folder(dir);
-    let name = format!("{}.{}", id, audio.extension);
-    if let Err(e) = fs::create_dir_all(&folder).and_then(|()| fs::write(folder.join(&name), &audio.bytes)) {
-        log::error!("Failed to save the recording of history entry {}: {}", id, e);
-        return None;
+    if let Err(e) = fs::create_dir_all(&folder).and_then(|()| fs::write(folder.join(name), &audio.bytes)) {
+        log::error!("Failed to save the recording {}: {}", name, e);
+        return false;
     }
-    Some(name)
+    true
+}
+
+/// File name of the recording of `entry`: its kind (TR for a dictation, IM
+/// for an uploaded file), the model without spaces and a random tag, e.g.
+/// "TR-ParakeetUltra-chwy8c.wav".
+fn recording_name(entry: &Entry, extension: &str) -> String {
+    let kind = if entry.file.is_some() { "IM" } else { "TR" };
+    // The label is "Provider · model" for the cloud engines, the model's own
+    // name for the local one
+    let label = entry.model.rsplit_once(" · ").map_or(entry.model.as_str(), |(_, model)| model);
+    let model: String = label
+        .replace('/', "-")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    let model = if model.is_empty() { "model" } else { &model };
+    format!("{kind}-{model}-{}.{}", random_tag(entry.id), extension)
+}
+
+/// Six random lowercase letters and digits, e.g. "chwy8c".
+fn random_tag(seed: u64) -> String {
+    use std::hash::{BuildHasher, Hasher};
+    const ALPHABET: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    // RandomState is seeded afresh every time, so its hash of the moment and
+    // the entry stands in for a random number without a dependency
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u64(nanos);
+    hasher.write_u64(seed);
+    let mut hash = hasher.finish();
+    (0..6)
+        .map(|_| {
+            let index = (hash % ALPHABET.len() as u64) as usize;
+            hash /= ALPHABET.len() as u64;
+            ALPHABET[index] as char
+        })
+        .collect()
 }
 
 /// Reads the history of `dir` and drops what is over `limit`. Called once at
@@ -188,6 +224,10 @@ pub fn init(dir: PathBuf, limit: usize) {
     let mut entries = load(&dir);
     let before = entries.len();
     keep_newest(&mut entries, limit, Some(&dir));
+    // Recordings deleted while Typr wasn't running take their entries along
+    if reconcile(&dir, &mut entries) {
+        log::info!("History: entries whose recordings are gone from the folder were dropped");
+    }
     log::info!(
         "History: {} entries in {}{}",
         entries.len(),
@@ -251,7 +291,10 @@ pub fn add(app: &AppHandle, mut entry: Entry, audio: Option<Audio>, limit: usize
         let mut entries = lock();
         entry.id = entries.iter().map(|entry| entry.id).max().unwrap_or(0) + 1;
         if let (Some(dir), Some(audio)) = (DIR.get(), audio) {
-            entry.audio = write_audio(dir, entry.id, &audio);
+            let name = recording_name(&entry, &audio.extension);
+            if write_audio(dir, &name, &audio) {
+                entry.audio = Some(name);
+            }
         }
         entries.push(entry);
         keep_newest(&mut entries, limit, DIR.get().map(PathBuf::as_path));
@@ -307,6 +350,51 @@ pub fn set_limit(app: &AppHandle, limit: usize) -> Vec<Entry> {
     };
     emit(app, &entries);
     entries
+}
+
+/// Drops the entries whose recordings are no longer in `dir` and saves.
+/// Answers whether anything went.
+fn reconcile(dir: &Path, entries: &mut Vec<Entry>) -> bool {
+    let before = entries.len();
+    entries.retain(|entry| entry.audio.as_ref().map_or(true, |name| audio_folder(dir).join(name).exists()));
+    if entries.len() == before {
+        return false;
+    }
+    if let Err(e) = save(dir, entries) {
+        log::warn!("{}", e);
+    }
+    true
+}
+
+/// How often the recordings folder is checked
+const WATCH_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Watches the recordings folder while Typr runs: a recording deleted
+/// outside Typr — or the whole folder — takes its entry with it, and the
+/// window follows through `history-changed`. Called once at start, after
+/// `init`.
+pub fn watch_files(app: AppHandle) {
+    let Some(dir) = DIR.get().cloned() else {
+        return;
+    };
+    if std::thread::Builder::new()
+        .name("history-watch".into())
+        .spawn(move || loop {
+            std::thread::sleep(WATCH_INTERVAL);
+            let (changed, entries) = {
+                let mut entries = lock();
+                let changed = reconcile(&dir, &mut entries);
+                (changed, entries.clone())
+            };
+            if changed {
+                log::info!("History: entries whose recordings were deleted from the folder are dropped");
+                emit(&app, &entries);
+            }
+        })
+        .is_err()
+    {
+        log::warn!("The recordings folder isn't watched: the thread didn't start");
+    }
 }
 
 #[cfg(test)]
@@ -379,13 +467,37 @@ mod tests {
         let scratch = Scratch::new("audio");
         fs::create_dir_all(&scratch.0).unwrap();
         let mut entry = entry(3, "text");
-        let name = write_audio(&scratch.0, entry.id, &Audio { bytes: b"RIFF".to_vec(), extension: "wav".to_string() })
-            .expect("the recording is written");
-        entry.audio = Some(name.clone());
-        assert_eq!(name, "3.wav");
-        assert_eq!(fs::read(audio_folder(&scratch.0).join(&name)).unwrap(), b"RIFF");
+        let name = "TR-ParakeetUltra-chwy8c.wav";
+        assert!(write_audio(&scratch.0, name, &Audio { bytes: b"RIFF".to_vec(), extension: "wav".to_string() }));
+        entry.audio = Some(name.to_string());
+        assert_eq!(fs::read(audio_folder(&scratch.0).join(name)).unwrap(), b"RIFF");
         remove_audio(&scratch.0, &entry);
-        assert!(!audio_folder(&scratch.0).join(&name).exists());
+        assert!(!audio_folder(&scratch.0).join(name).exists());
+    }
+
+    #[test]
+    fn test_recording_names() {
+        let dictation = entry(1, "text");
+        let name = recording_name(&dictation, "wav");
+        // The cloud label is "Provider · model": only the model stays
+        assert!(name.starts_with("TR-whisper-large-v3-turbo-"), "{}", name);
+        assert!(name.ends_with(".wav"));
+
+        let mut local = entry(2, "text");
+        local.model = "Parakeet Ultra".to_string();
+        let name = recording_name(&local, "wav");
+        // Spaces go away
+        assert!(name.starts_with("TR-ParakeetUltra-"), "{}", name);
+        let tag = &name["TR-ParakeetUltra-".len()..name.len() - ".wav".len()];
+        assert_eq!(tag.len(), 6);
+        assert!(tag.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()));
+
+        let mut upload = entry(3, "text");
+        upload.file = Some("note.mp3".to_string());
+        assert!(recording_name(&upload, "mp3").starts_with("IM-"));
+
+        // Every tag is its own
+        assert_ne!(recording_name(&dictation, "wav"), recording_name(&dictation, "wav"));
     }
 
     #[test]
@@ -408,6 +520,32 @@ mod tests {
         fs::create_dir_all(&scratch.0).unwrap();
         fs::write(file_in(&scratch.0), "{ not json").unwrap();
         assert!(load(&scratch.0).is_empty());
+    }
+
+    #[test]
+    fn test_a_recording_deleted_outside_takes_its_entry() {
+        let scratch = Scratch::new("reconcile");
+        fs::create_dir_all(&scratch.0).unwrap();
+        let mut kept = entry(1, "kept");
+        kept.audio = None;
+        let mut dropped = entry(2, "dropped");
+        dropped.audio = Some("2.wav".to_string());
+        write_audio(&scratch.0, "2.wav", &Audio { bytes: b"RIFF".to_vec(), extension: "wav".to_string() });
+        let mut entries = vec![kept, dropped];
+
+        fs::remove_file(audio_folder(&scratch.0).join("2.wav")).unwrap();
+        assert!(reconcile(&scratch.0, &mut entries));
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].text, "kept");
+        // Nothing to do the second time
+        assert!(!reconcile(&scratch.0, &mut entries));
+
+        // The folder itself is gone: every recording entry goes
+        let mut entries = vec![entry(4, "text")];
+        entries[0].audio = Some("4.wav".to_string());
+        let _ = fs::remove_dir_all(audio_folder(&scratch.0));
+        assert!(reconcile(&scratch.0, &mut entries));
+        assert!(entries.is_empty());
     }
 
     #[test]
