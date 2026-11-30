@@ -62,6 +62,7 @@ npm run tauri dev
 - Оригинальный проект — [albertshiney](https://github.com/albertshiney/typr)
 - Окно Quick Ask: [Slint](https://slint.dev/) (лицензия Royalty-free 2.0)
 - Иконки: [Lucide](https://lucide.dev/) (ISC); флаги: [Twemoji](https://github.com/jdecked/twemoji) (CC-BY 4.0)
+- ИИ-инструменты использовались при разработке этого ПО
 
 ## Лицензия
 

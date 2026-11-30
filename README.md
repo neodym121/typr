@@ -62,6 +62,7 @@ npm run tauri dev
 - Original project by [albertshiney](https://github.com/albertshiney/typr)
 - Quick Ask window: [Slint](https://slint.dev/) (Royalty-free license 2.0)
 - Icons: [Lucide](https://lucide.dev/) (ISC); flags: [Twemoji](https://github.com/jdecked/twemoji) (CC-BY 4.0)
+- AI tools were used in the development of this software
 
 ## License
 
