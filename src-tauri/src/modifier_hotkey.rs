@@ -1,23 +1,36 @@
-//! A hotkey of modifier keys alone, such as Ctrl+Alt (quick ask). The
-//! global shortcut plugin needs a key besides the modifiers, so a low-level
-//! keyboard hook watches them on a thread of its own. The hotkey fires when
-//! its keys, held together with nothing else, are let go: a key or another
-//! modifier pressed meanwhile cancels it, so Ctrl+Alt+Delete, Ctrl+Alt+T or
-//! typing with AltGr never trigger it. Nothing is swallowed, the keys still
-//! reach the app in front. The hook exists only while such a hotkey is set.
+//! A hotkey of modifier keys alone, such as Ctrl+Alt (quick ask) or Ctrl
+//! (dictation). The global shortcut plugin needs a key besides the
+//! modifiers, so a low-level keyboard hook watches them on a thread of its
+//! own. A hotkey of several modifiers fires when they are held together,
+//! with nothing else, and let go: a key or another modifier pressed
+//! meanwhile cancels it, so Ctrl+Alt+Delete, Ctrl+Alt+T or typing with AltGr
+//! never trigger it. A dictation hotkey may also report the press itself
+//! (push to talk), and a single modifier works too, though tapping it then
+//! only counts when nothing else is pressed meanwhile. Nothing is swallowed,
+//! the keys still reach the app in front. The hook exists only while a
+//! hotkey of modifiers alone is set, and serves one hotkey per slot.
 
 const CTRL: u8 = 1;
 const SHIFT: u8 = 2;
 const ALT: u8 = 4;
 const WIN: u8 = 8;
 
-/// The modifiers of a hotkey made of them alone.
+/// A hotkey made of them alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Modifiers(u8);
 
 impl Modifiers {
     /// A hotkey of two or more modifiers and nothing else, e.g. "Ctrl+Alt".
     pub fn parse(hotkey: &str) -> Option<Modifiers> {
+        Self::parse_least(hotkey, 2)
+    }
+
+    /// A hotkey of one or more modifiers and nothing else, e.g. "Alt".
+    pub fn parse_alone(hotkey: &str) -> Option<Modifiers> {
+        Self::parse_least(hotkey, 1)
+    }
+
+    fn parse_least(hotkey: &str, least: u32) -> Option<Modifiers> {
         let mut bits = 0;
         let mut count = 0;
         for part in hotkey.split('+').map(str::trim).filter(|part| !part.is_empty()) {
@@ -31,18 +44,71 @@ impl Modifiers {
             bits |= bit;
             count += 1;
         }
-        (count >= 2 && bits.count_ones() >= 2).then_some(Modifiers(bits))
+        // A repeated modifier ("Ctrl+Ctrl") is not a hotkey
+        (count >= least && bits.count_ones() == count).then_some(Modifiers(bits))
     }
 }
 
-/// Follows the keys going down and up and tells when the hotkey fires.
+/// What a bound hotkey is for; each can have its own chord.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slot {
+    Dictation,
+    Ask,
+    SelectEdit,
+}
+
+impl Slot {
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    fn index(self) -> usize {
+        match self {
+            Slot::Dictation => 0,
+            Slot::Ask => 1,
+            Slot::SelectEdit => 2,
+        }
+    }
+}
+
+/// When a hotkey counts as pressed, and what it reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trigger {
+    /// Fires once when the modifiers are let go, if nothing else was pressed
+    /// meanwhile (quick ask, and dictation in the toggle mode).
+    OnRelease,
+    /// Reports the press when all its modifiers are held, and the release
+    /// (or a cancellation) when it ends: push to talk.
+    Hold,
+}
+
+impl Trigger {
+    /// The signals of `signal` that reach the handler; `None` is dropped.
+    fn pass(self, signal: Signal) -> Option<Signal> {
+        match (self, signal) {
+            (Trigger::OnRelease, Signal::Released) => Some(signal),
+            (Trigger::Hold, _) => Some(signal),
+            _ => None,
+        }
+    }
+}
+
+/// A change of a hotkey of modifiers alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Signal {
+    /// All its modifiers are held, and nothing else
+    Pressed,
+    /// Its modifiers were let go, nothing else pressed meanwhile
+    Released,
+    /// Another key, or a release the hook missed, ended it while it was held
+    Cancelled,
+}
+
+/// Follows the keys going down and up and tells what the hotkey does.
 #[derive(Debug, Default)]
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 struct Chord {
     want: u8,
     held: u8,
     /// All the hotkey's modifiers are down, and only they
-    armed: bool,
+    active: bool,
     /// Something else was pressed: nothing fires until all are let go
     spoiled: bool,
 }
@@ -56,59 +122,89 @@ impl Chord {
         }
     }
 
-    /// A modifier went down or up; returns whether the hotkey fires.
-    fn modifier(&mut self, bit: u8, down: bool) -> bool {
+    /// A modifier went down or up.
+    fn modifier(&mut self, bit: u8, down: bool) -> Option<Signal> {
         if down {
             self.held |= bit;
             if self.held & !self.want != 0 {
-                self.spoil();
-            } else if self.held == self.want && !self.spoiled {
-                self.armed = true;
+                // Something besides the hotkey's keys is down
+                return self.spoil();
             }
-            return false;
+            if self.held == self.want && !self.active && !self.spoiled {
+                self.active = true;
+                return Some(Signal::Pressed);
+            }
+            return None;
         }
-        let fire = self.armed && !self.spoiled && self.want & bit != 0;
-        if fire {
-            // Once per press: the other keys are still being let go
-            self.spoil();
+
+        if self.want & bit == 0 {
+            // A modifier the hotkey doesn't use
+            self.release(bit);
+            return None;
         }
-        self.held &= !bit;
-        if self.held == 0 {
-            self.armed = false;
-            self.spoiled = false;
-        }
-        fire
+        // Once per press: the hotkey's other modifiers may still be let go
+        let signal = self.take();
+        self.release(bit);
+        signal
     }
 
     /// Any other key went down.
-    fn other_key(&mut self) {
+    fn other_key(&mut self) -> Option<Signal> {
         if self.held != 0 {
-            self.spoil();
+            self.spoil()
+        } else {
+            None
         }
     }
 
     /// Modifiers the hook saw going down whose release it missed (the lock
-    /// screen, say) are forgotten.
-    fn forget(&mut self, released: u8) {
+    /// screen, say) are forgotten; that cancels the hotkey rather than fires
+    /// it.
+    fn forget(&mut self, released: u8) -> Option<Signal> {
         if self.held & released == 0 {
-            return;
+            return None;
         }
+        let signal = self.active.then_some(Signal::Cancelled);
+        self.active = false;
         self.held &= !released;
         if self.held == 0 {
-            self.armed = false;
+            self.spoiled = false;
+        }
+        signal
+    }
+
+    /// The hotkey was being held: it ends now (a clean release, or a
+    /// cancellation if something spoiled it).
+    fn take(&mut self) -> Option<Signal> {
+        if !self.active {
+            return None;
+        }
+        self.active = false;
+        Some(if self.spoiled {
+            Signal::Cancelled
+        } else {
+            Signal::Released
+        })
+    }
+
+    fn release(&mut self, bit: u8) {
+        self.held &= !bit;
+        if self.held == 0 {
+            self.active = false;
             self.spoiled = false;
         }
     }
 
-    fn spoil(&mut self) {
+    fn spoil(&mut self) -> Option<Signal> {
+        let was_active = std::mem::take(&mut self.active);
         self.spoiled = true;
-        self.armed = false;
+        was_active.then_some(Signal::Cancelled)
     }
 }
 
 #[cfg(target_os = "windows")]
 mod imp {
-    use super::{Chord, Modifiers, ALT, CTRL, SHIFT, WIN};
+    use super::{Chord, Modifiers, Signal, Slot, Trigger};
     use std::sync::mpsc::{self, Sender};
     use std::sync::Mutex;
     use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
@@ -133,8 +229,18 @@ mod imp {
     const VK_LMENU: u32 = 0xA4;
     const VK_RMENU: u32 = 0xA5;
 
-    static CHORD: Mutex<Option<Chord>> = Mutex::new(None);
-    static FIRED: Mutex<Option<Sender<()>>> = Mutex::new(None);
+    const SLOTS: usize = 3;
+
+    /// One slot's hotkey: its chord, what it reports and where its signals go
+    struct Binding {
+        chord: Chord,
+        trigger: Trigger,
+        events: Sender<Signal>,
+    }
+
+    static BINDINGS: Mutex<[Option<Binding>; SLOTS]> = Mutex::new([None, None, None]);
+    /// The thread that owns the hook and runs its message loop; holding the
+    /// lock also keeps two starts or stops from mixing
     static HOOK_THREAD: Mutex<Option<u32>> = Mutex::new(None);
 
     fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -142,6 +248,7 @@ mod imp {
     }
 
     fn modifier_bit(vk: u32) -> Option<u8> {
+        use super::{ALT, CTRL, SHIFT, WIN};
         match vk {
             VK_CONTROL | VK_LCONTROL | VK_RCONTROL => Some(CTRL),
             VK_SHIFT | VK_LSHIFT | VK_RSHIFT => Some(SHIFT),
@@ -157,6 +264,7 @@ mod imp {
 
     /// The modifiers that aren't physically down now
     fn released() -> u8 {
+        use super::{ALT, CTRL, SHIFT, WIN};
         let mut up = 0;
         if !is_down(VK_CONTROL) {
             up |= CTRL;
@@ -183,20 +291,22 @@ mod imp {
             // count, nor does the Ctrl that AltGr sends along with right Alt
             let fake_ctrl = info.vkCode == VK_LCONTROL && info.scanCode & 0x200 != 0;
             if info.flags & LLKHF_INJECTED == 0 && !fake_ctrl {
-                let mut fire = false;
-                if let Some(chord) = lock(&CHORD).as_mut() {
-                    let bit = modifier_bit(info.vkCode);
-                    // The state of the other keys is current inside the hook
-                    chord.forget(released() & !bit.unwrap_or(0));
-                    match bit {
-                        Some(bit) => fire = chord.modifier(bit, down),
-                        None if down => chord.other_key(),
-                        None => {}
-                    }
-                }
-                if fire {
-                    if let Some(fired) = lock(&FIRED).as_ref() {
-                        let _ = fired.send(());
+                let bit = modifier_bit(info.vkCode);
+                // The state of the other keys is current inside the hook
+                let released = released() & !bit.unwrap_or(0);
+                let mut bindings = lock(&BINDINGS);
+                for binding in bindings.iter_mut().flatten() {
+                    let chord = &mut binding.chord;
+                    let signal = match chord.forget(released) {
+                        Some(signal) => Some(signal),
+                        None => match bit {
+                            Some(bit) => chord.modifier(bit, down),
+                            None if down => chord.other_key(),
+                            None => None,
+                        },
+                    };
+                    if let Some(signal) = signal.and_then(|signal| binding.trigger.pass(signal)) {
+                        let _ = binding.events.send(signal);
                     }
                 }
             }
@@ -204,20 +314,8 @@ mod imp {
         CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
     }
 
-    pub fn start(modifiers: Modifiers, handler: Box<dyn Fn() + Send>) -> Result<(), String> {
-        stop();
-        let (fired, received) = mpsc::channel::<()>();
-        std::thread::Builder::new()
-            .name("modifier-hotkey".to_string())
-            .spawn(move || {
-                while received.recv().is_ok() {
-                    handler();
-                }
-            })
-            .map_err(|e| format!("Failed to start the hotkey: {}", e))?;
-        *lock(&FIRED) = Some(fired);
-        *lock(&CHORD) = Some(Chord::new(modifiers));
-
+    /// Installs the hook on a thread of its own; returns that thread's id.
+    fn install_hook() -> Result<u32, String> {
         let (ready, started) = mpsc::channel::<Result<u32, String>>();
         std::thread::Builder::new()
             .name("keyboard-hook".to_string())
@@ -238,55 +336,110 @@ mod imp {
                 log::debug!("Keyboard hook removed");
             })
             .map_err(|e| format!("Failed to start the keyboard hook: {}", e))?;
+        started
+            .recv()
+            .unwrap_or_else(|_| Err("The keyboard hook stopped unexpectedly".to_string()))
+    }
 
-        match started.recv() {
-            Ok(Ok(thread)) => {
-                *lock(&HOOK_THREAD) = Some(thread);
-                Ok(())
-            }
-            Ok(Err(e)) => {
-                stop();
-                Err(e)
-            }
-            Err(_) => {
-                stop();
-                Err("The keyboard hook stopped unexpectedly".to_string())
+    /// Clears a slot; the hook goes once no slot is left. Takes the
+    /// `HOOK_THREAD` guard the caller holds.
+    fn clear(slot: usize, hook_thread: &mut Option<u32>) {
+        let unused = {
+            let mut bindings = lock(&BINDINGS);
+            // Dropping the sender ends the handler thread
+            bindings[slot] = None;
+            bindings.iter().all(Option::is_none)
+        };
+        if unused {
+            if let Some(thread) = hook_thread.take() {
+                unsafe {
+                    PostThreadMessageW(thread, WM_QUIT, 0, 0);
+                }
             }
         }
     }
 
-    pub fn stop() {
-        lock(&CHORD).take();
-        if let Some(thread) = lock(&HOOK_THREAD).take() {
-            unsafe {
-                PostThreadMessageW(thread, WM_QUIT, 0, 0);
+    pub fn start(
+        slot: Slot,
+        modifiers: Modifiers,
+        trigger: Trigger,
+        handler: Box<dyn Fn(Signal) + Send>,
+    ) -> Result<(), String> {
+        let index = slot.index();
+        let mut hook_thread = lock(&HOOK_THREAD);
+        clear(index, &mut hook_thread);
+
+        // The handler runs on its own thread, never inside the hook
+        let (events, received) = mpsc::channel::<Signal>();
+        std::thread::Builder::new()
+            .name("modifier-hotkey".to_string())
+            .spawn(move || {
+                while let Ok(signal) = received.recv() {
+                    handler(signal);
+                }
+            })
+            .map_err(|e| format!("Failed to start the hotkey: {}", e))?;
+        lock(&BINDINGS)[index] = Some(Binding {
+            chord: Chord::new(modifiers),
+            trigger,
+            events,
+        });
+
+        if hook_thread.is_none() {
+            match install_hook() {
+                Ok(thread) => *hook_thread = Some(thread),
+                Err(e) => {
+                    clear(index, &mut hook_thread);
+                    return Err(e);
+                }
             }
         }
-        // Dropping the sender ends the handler thread
-        lock(&FIRED).take();
+        Ok(())
+    }
+
+    pub fn stop(slot: Slot) {
+        let mut hook_thread = lock(&HOOK_THREAD);
+        clear(slot.index(), &mut hook_thread);
     }
 }
 
 #[cfg(not(target_os = "windows"))]
 mod imp {
-    use super::Modifiers;
+    use super::{Modifiers, Signal, Slot, Trigger};
 
-    pub fn start(_modifiers: Modifiers, _handler: Box<dyn Fn() + Send>) -> Result<(), String> {
+    pub fn start(
+        _slot: Slot,
+        _modifiers: Modifiers,
+        _trigger: Trigger,
+        _handler: Box<dyn Fn(Signal) + Send>,
+    ) -> Result<(), String> {
         Err("A hotkey of modifier keys alone works on Windows only".to_string())
     }
 
-    pub fn stop() {}
+    pub fn stop(_slot: Slot) {}
 }
 
-/// Makes `modifiers` a hotkey: `handler` runs each time they are pressed
-/// together and let go. Replaces the one set before.
-pub fn start(modifiers: Modifiers, handler: impl Fn() + Send + 'static) -> Result<(), String> {
-    imp::start(modifiers, Box::new(handler))
+/// Makes `modifiers` the hotkey of `slot`: `handler` gets its signals, one
+/// per change. Replaces the slot's hotkey.
+pub fn start(
+    slot: Slot,
+    modifiers: Modifiers,
+    trigger: Trigger,
+    handler: impl Fn(Signal) + Send + 'static,
+) -> Result<(), String> {
+    imp::start(slot, modifiers, trigger, Box::new(handler))
 }
 
-/// Removes the hotkey and the hook, if there is one.
-pub fn stop() {
-    imp::stop();
+/// Removes the hotkey of `slot`, and the hook if no other is left.
+pub fn stop(slot: Slot) {
+    imp::stop(slot);
+}
+
+/// Removes every hotkey of modifiers alone and the hook.
+pub fn stop_all() {
+    imp::stop(Slot::Dictation);
+    imp::stop(Slot::Ask);
+    imp::stop(Slot::SelectEdit);
 }
 
 #[cfg(test)]
@@ -306,23 +459,30 @@ mod tests {
         assert_eq!(Modifiers::parse("Ctrl+Ctrl"), None);
         assert_eq!(Modifiers::parse("Ctrl+Alt+KeyC"), None);
         assert_eq!(Modifiers::parse("MouseBack"), None);
+        // One modifier is a hotkey on its own for the dictation slot
+        assert_eq!(Modifiers::parse_alone("Ctrl"), Some(Modifiers(CTRL)));
+        assert_eq!(Modifiers::parse_alone("Alt"), Some(Modifiers(ALT)));
+        assert_eq!(Modifiers::parse_alone("Ctrl+Alt"), Some(Modifiers(CTRL | ALT)));
+        assert_eq!(Modifiers::parse_alone("Ctrl+Ctrl"), None);
+        assert_eq!(Modifiers::parse_alone("Ctrl+Alt+KeyC"), None);
+        assert_eq!(Modifiers::parse_alone(""), None);
     }
 
     #[test]
     fn test_fires_when_let_go() {
         let mut chord = ctrl_alt();
-        assert!(!chord.modifier(CTRL, true));
-        assert!(!chord.modifier(ALT, true));
+        assert_eq!(chord.modifier(CTRL, true), None);
+        assert_eq!(chord.modifier(ALT, true), Some(Signal::Pressed));
         // Held keys repeat
-        assert!(!chord.modifier(ALT, true));
-        assert!(chord.modifier(ALT, false));
+        assert_eq!(chord.modifier(ALT, true), None);
+        assert_eq!(chord.modifier(ALT, false), Some(Signal::Released));
         // Once per press
-        assert!(!chord.modifier(CTRL, false));
-        // And again next time
-        assert!(!chord.modifier(ALT, true));
-        assert!(!chord.modifier(CTRL, true));
-        assert!(chord.modifier(CTRL, false));
-        assert!(!chord.modifier(ALT, false));
+        assert_eq!(chord.modifier(CTRL, false), None);
+        // And again next time (Alt alone doesn't complete the chord)
+        assert_eq!(chord.modifier(ALT, true), None);
+        assert_eq!(chord.modifier(CTRL, true), Some(Signal::Pressed));
+        assert_eq!(chord.modifier(CTRL, false), Some(Signal::Released));
+        assert_eq!(chord.modifier(ALT, false), None);
     }
 
     #[test]
@@ -331,13 +491,13 @@ mod tests {
         chord.modifier(CTRL, true);
         chord.modifier(ALT, true);
         // Ctrl+Alt+Delete
-        chord.other_key();
-        assert!(!chord.modifier(ALT, false));
-        assert!(!chord.modifier(CTRL, false));
+        assert_eq!(chord.other_key(), Some(Signal::Cancelled));
+        assert_eq!(chord.modifier(ALT, false), None);
+        assert_eq!(chord.modifier(CTRL, false), None);
         // All let go: the next press works
         chord.modifier(CTRL, true);
         chord.modifier(ALT, true);
-        assert!(chord.modifier(CTRL, false));
+        assert_eq!(chord.modifier(CTRL, false), Some(Signal::Released));
     }
 
     #[test]
@@ -347,15 +507,27 @@ mod tests {
         chord.modifier(SHIFT, true);
         chord.modifier(ALT, true);
         chord.modifier(SHIFT, false);
-        assert!(!chord.modifier(ALT, false));
-        assert!(!chord.modifier(CTRL, false));
+        assert_eq!(chord.modifier(ALT, false), None);
+        assert_eq!(chord.modifier(CTRL, false), None);
     }
 
     #[test]
     fn test_one_modifier_alone_does_nothing() {
         let mut chord = ctrl_alt();
         chord.modifier(CTRL, true);
-        assert!(!chord.modifier(CTRL, false));
+        assert_eq!(chord.modifier(CTRL, false), None);
+    }
+
+    #[test]
+    fn test_a_single_modifier_is_a_hotkey() {
+        let mut chord = Chord::new(Modifiers::parse_alone("Alt").unwrap());
+        assert_eq!(chord.modifier(ALT, true), Some(Signal::Pressed));
+        assert_eq!(chord.modifier(ALT, false), Some(Signal::Released));
+        // A tap of the other Alt does the same; both are the same key
+        assert_eq!(chord.modifier(ALT, true), Some(Signal::Pressed));
+        // Another key spoils it
+        assert_eq!(chord.other_key(), Some(Signal::Cancelled));
+        assert_eq!(chord.modifier(ALT, false), None);
     }
 
     #[test]
@@ -363,9 +535,34 @@ mod tests {
         let mut chord = ctrl_alt();
         // Ctrl went down, then the lock screen took its release
         chord.modifier(CTRL, true);
-        chord.forget(CTRL);
+        assert_eq!(chord.forget(CTRL), None);
         chord.modifier(ALT, true);
         chord.modifier(CTRL, true);
-        assert!(chord.modifier(ALT, false));
+        assert_eq!(chord.modifier(ALT, false), Some(Signal::Released));
+    }
+
+    #[test]
+    fn test_a_missed_release_while_held_cancels() {
+        let mut chord = ctrl_alt();
+        chord.modifier(CTRL, true);
+        chord.modifier(ALT, true);
+        assert_eq!(chord.forget(ALT), Some(Signal::Cancelled));
+        // All up and forgotten: the next press works
+        chord.forget(CTRL);
+        chord.modifier(CTRL, true);
+        chord.modifier(ALT, true);
+        assert_eq!(chord.modifier(ALT, false), Some(Signal::Released));
+    }
+
+    #[test]
+    fn test_trigger_drops_what_it_does_not_report() {
+        // Quick ask fires once, when let go
+        assert_eq!(Trigger::OnRelease.pass(Signal::Pressed), None);
+        assert_eq!(Trigger::OnRelease.pass(Signal::Released), Some(Signal::Released));
+        assert_eq!(Trigger::OnRelease.pass(Signal::Cancelled), None);
+        // Push to talk reports every change
+        assert_eq!(Trigger::Hold.pass(Signal::Pressed), Some(Signal::Pressed));
+        assert_eq!(Trigger::Hold.pass(Signal::Released), Some(Signal::Released));
+        assert_eq!(Trigger::Hold.pass(Signal::Cancelled), Some(Signal::Cancelled));
     }
 }

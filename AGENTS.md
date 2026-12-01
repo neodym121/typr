@@ -13,7 +13,7 @@ typr/
 │   ├── setup.ts                # First-run setup wizard over the whole window
 │   ├── i18n.ts                 # English/Russian UI strings, t(), data-i18n attributes, recognition language names, hotkey names
 │   ├── apikeys.ts              # Settings → API keys: one key per service, read by the model lists
-│   ├── hotkeys.ts              # Settings → Hotkeys: recording the dictation, quick ask and Select&Edit hotkeys (the setup records the dictation one too)
+│   ├── hotkeys.ts              # Settings → Hotkeys: recording the dictation, quick ask and Select&Edit hotkeys (the dictation one may be a single modifier; the setup records it too)
 │   ├── dropdown.ts             # App-styled dropdowns over hidden native <select>s
 │   ├── segmented.ts            # Segmented controls: the light thumb springs between segments and can be dragged
 │   ├── postprocess.ts          # Post-processing section: switch, translation and its language (flags), styles; provider and model through modelpicker.ts
@@ -47,7 +47,7 @@ typr/
 │       │   └── ffi.rs          # transcribe.dll loaded at run time (C API of v0.2.4)
 │       ├── keyboard.rs         # Hotkey must be pressed on its own (GetAsyncKeyState check)
 │       ├── mouse.rs            # A mouse button (middle, back, forward) as a hotkey, low-level mouse hook (dictation, quick ask and Select&Edit slots)
-│       ├── modifier_hotkey.rs  # Modifiers alone (Ctrl+Alt) as the quick ask hotkey, low-level keyboard hook
+│       ├── modifier_hotkey.rs  # Modifiers alone (Ctrl, Ctrl+Alt) as the dictation and quick ask hotkeys, low-level keyboard hook
 │       ├── i18n.rs             # System language detection, tray menu strings
 │       ├── net.rs              # One shared HTTP client (timeouts, kept-alive connections, warm-up) + response/error helpers
 │       ├── autostart.rs        # Start with Windows (HKCU Run value, `--autostart`)
@@ -122,8 +122,8 @@ Persisted to `config.json` in the Tauri app data directory (`TYPR_CONFIG_DIR` ov
 - `historyLimit`: how many of the latest dictations History keeps: 5, 10 or 20 (default 20), or 0 = Off: new dictations aren't kept (their recordings are dropped at once), uploaded files still are, and the entries already there stay until a limit is picked again; an older value reads as the nearest choice at or above it, and the oldest go when the limit drops
 - `developerMode`: shows the Developer tab in Settings and turns log collection on
 - `microphone`: device name or `"default"`
-- `recordingMode`: `"toggle"` | `"push-to-talk"` (default, so a new config and the setup start with it)
-- `hotkey`: default `"Ctrl+Shift+Space"`; or a single mouse button: `"MouseMiddle"` | `"MouseBack"` | `"MouseForward"`
+- `recordingMode`: `"toggle"` | `"push-to-talk"` (default, so a new config and the setup start with it). With a hotkey of modifiers alone it also picks what that hotkey reports: push to talk takes the press, toggle fires when the keys are let go
+- `hotkey`: default `"Ctrl+Shift+Space"`; or modifiers alone, one (`"Alt"`) or several (`"Ctrl+Alt"`), which the keyboard hook handles (`modifier_hotkey.rs`); or a single mouse button: `"MouseMiddle"` | `"MouseBack"` | `"MouseForward"`
 - `askHotkey`: opens the quick ask window empty and closes it (while quick ask is on), default `"Ctrl+Alt"`; two or more modifiers alone (the UI offers two or three), keys with a non-modifier, or a mouse button. Must differ from `hotkey` and `selectEditHotkey`. An older config's `chatHotkey` is moved here (`migrate_quick_chat`)
 - `selectEditHotkey`: records a Select&Edit instruction about the selected text (while Select&Edit is on), default `"Ctrl+Shift+E"`; keys with a non-modifier or a mouse button, the same toggle/push-to-talk semantics as the dictation hotkey. Must differ from `hotkey` and `askHotkey`
 - `selectEdit`: `enabled` (default `false`), `provider` (the same four as post-processing) and `{ model }` per provider, plus `providerId` for Polza, `noThink` (default `false`) and `noThinkMode` (`"none"`, `"low"` or `"disabled"`), with the same tester as post-processing
@@ -207,8 +207,8 @@ The main window has no system title bar (`decorations: false` in tauri.conf.json
 ### `mouse.rs` — a mouse button as a hotkey
 `register_hotkeys` (main.rs) registers the dictation hotkey and, with the features on, the quick ask and Select&Edit ones. The dictation and Select&Edit hotkeys share `on_hotkey`, which starts a recording of the matching `recorder::Purpose` (toggle or push-to-talk, stopped by either hotkey while one runs). Key combinations go to the global shortcut plugin, a mouse button to `mouse::start(slot, …)`: one `WH_MOUSE_LL` hook on its own thread with a message loop, with a slot each for dictation, quick ask and Select&Edit (`mouse::Slot`). The hook proc only matches the bound buttons (ignoring injected clicks), swallows them (so "back" doesn't navigate the browser) and hands press/release to the slot's handler thread; a release is swallowed only after its press was — a hook that appears while the button is down lets the release through, so the button never sticks. Dictation ends in `on_hotkey`, quick ask in `on_ask_hotkey`. The hook exists only while a mouse hotkey is active (`unregister_hotkeys` removes it, e.g. when the hotkeys are turned off in the tray). The left and right buttons can't be a hotkey.
 
-### `modifier_hotkey.rs` — modifiers alone as the quick ask hotkey
-The plugin needs a key besides the modifiers, so a quick ask hotkey like `Ctrl+Alt` gets a `WH_KEYBOARD_LL` hook (only while it is set). It fires when the modifiers, held together with nothing else, are let go (`Chord`): any other key or modifier pressed meanwhile cancels it (Ctrl+Alt+Delete, shortcuts, typing), injected keys and the Ctrl that AltGr adds don't count, and a release the hook missed is forgotten (`GetAsyncKeyState`). Nothing is swallowed.
+### `modifier_hotkey.rs` — modifiers alone as a hotkey
+The plugin needs a key besides the modifiers, so a hotkey like `Ctrl` (dictation) or `Ctrl+Alt` (quick ask) gets a `WH_KEYBOARD_LL` hook (only while such a hotkey is set), one chord per slot (`Slot::Dictation` / `Ask` / `SelectEdit`). It fires when the modifiers, held together with nothing else, are let go (`Chord`): any other key or modifier pressed meanwhile cancels it (Ctrl+Alt+Delete, shortcuts, typing), injected keys and the Ctrl that AltGr adds don't count, and a release the hook missed is forgotten (`GetAsyncKeyState`). Nothing is swallowed. The dictation hotkey may be a single modifier, and reports its press as well (`Trigger::Hold`, push to talk: a press starts the recording, letting go stops it, a key pressed meanwhile cancels the recording), while the toggle mode and quick ask fire once on the let-go (`Trigger::OnRelease`, so Ctrl+C or Alt+Tab never triggers them).
 
 While the window records a new hotkey (`hotkeys.ts`), `pause_hotkeys` takes Typr's own off: Windows would swallow a registered combination before the page saw it, leaving only its modifiers. They come back when the recording ends, or when the main window is destroyed mid-recording.
 

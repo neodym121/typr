@@ -1,11 +1,13 @@
 // Settings → Hotkeys: the dictation hotkey and the quick ask hotkey (the
 // recording mode next to them stays in main.ts); the setup's last step
 // records the dictation hotkey too. A hotkey is recorded by
-// pressing it: 2 or 3 keys, or the middle or a side mouse button. The quick
-// ask one may also be modifiers alone, like Ctrl+Alt, which fire when they are
-// let go (modifier_hotkey.rs); the plugin behind the dictation hotkey needs
-// a key besides them. While a hotkey is recorded, Typr's own are paused:
-// Windows would swallow a registered combination before the page saw it.
+// pressing it: 2 or 3 keys, or the middle or a side mouse button. The
+// dictation hotkey may also be one modifier alone, such as Alt (or two or
+// three, like Ctrl+Alt), and the quick ask one may be modifiers alone too,
+// which fire when they are let go (modifier_hotkey.rs); the plugin behind
+// the other hotkeys needs a key besides them. While a hotkey is recorded,
+// Typr's own are paused: Windows would swallow a registered combination
+// before the page saw it.
 
 import { invoke } from "@tauri-apps/api/core";
 import { formatHotkey, formatKey, t, type MessageKey } from "./i18n";
@@ -36,6 +38,8 @@ interface Recorder {
   get: () => string;
   set: (hotkey: string) => void;
   modifiersAlone: boolean;
+  /** One modifier alone is a hotkey too (the dictation one) */
+  singleModifier: boolean;
   /** The other hotkeys, which this one can't copy */
   others: () => string[];
   taken: MessageKey;
@@ -155,7 +159,10 @@ function record(recorder: Recorder) {
     e.stopPropagation();
 
     const keyName = keyIdentifier(e);
-    if (strokeKeys.size >= 2 && strokeKeys.size <= 3) {
+    // One modifier alone is a hotkey where the recorder allows it
+    const keys = Array.from(strokeKeys);
+    const alone = keys.length === 1 && recorder.singleModifier && MODIFIERS.includes(keys[0]);
+    if ((strokeKeys.size >= 2 && strokeKeys.size <= 3) || alone) {
       const hotkey = sortKeys(strokeKeys);
       const why = problem(hotkey);
       if (!why) {
@@ -170,8 +177,9 @@ function record(recorder: Recorder) {
 
     pressedKeys.delete(keyName);
     if (pressedKeys.size === 0 && strokeKeys.size > 0) {
+      const loneModifier = keys.length === 1 && MODIFIERS.includes(keys[0]);
       strokeKeys.clear();
-      complain(t("recording.needKeys"));
+      complain(t(recorder.singleModifier && !loneModifier ? "recording.needModifier" : "recording.needKeys"));
     }
   };
 
@@ -243,6 +251,7 @@ export function initHotkeys(appHost: HotkeysHost) {
       get: () => settings().askHotkey || "Ctrl+Alt",
       set: (hotkey) => (settings().askHotkey = hotkey),
       modifiersAlone: true,
+      singleModifier: false,
       others: () => [settings().hotkey, settings().selectEditHotkey || "Ctrl+Shift+E"],
       taken: "hotkeys.takenDictation",
     },
@@ -256,6 +265,7 @@ export function initHotkeys(appHost: HotkeysHost) {
       get: () => settings().selectEditHotkey || "Ctrl+Shift+E",
       set: (hotkey) => (settings().selectEditHotkey = hotkey),
       modifiersAlone: false,
+      singleModifier: false,
       others: () => [settings().hotkey, settings().askHotkey || "Ctrl+Alt"],
       taken: "hotkeys.takenSelect",
     },
@@ -273,11 +283,12 @@ function dictationRecorder(button: HTMLElement, text: HTMLElement, hint: HTMLEle
     text,
     hint,
     idleHint: () => idleHint,
-    prompt: "recording.pressKeys",
-    promptHint: "recording.pressKeysHint",
+    prompt: "hotkeys.dictationPressKeys",
+    promptHint: "hotkeys.dictationPressKeysHint",
     get: () => settings().hotkey,
     set: (hotkey) => (settings().hotkey = hotkey),
-    modifiersAlone: false,
+    modifiersAlone: true,
+    singleModifier: true,
     others: () => [settings().askHotkey || "Ctrl+Alt", settings().selectEditHotkey || "Ctrl+Shift+E"],
     taken: "hotkeys.takenAsk",
   };

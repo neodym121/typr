@@ -221,10 +221,7 @@ fn set_hotkey_enabled(app: &tauri::AppHandle, enabled: bool) {
         unregister_hotkeys(app);
         state.ptt_held.store(false, Ordering::SeqCst);
         // Never paste into whatever is focused now (e.g. a game)
-        if state.recorder.cancel(app) {
-            ask::recording_cancelled();
-            typr_lib::transcribe_local::dictation_ended(app, &state.settings());
-        }
+        cancel_recording(app);
         log::info!("Hotkey turned off from the tray, shortcuts are ignored until it is back on");
     }
 
@@ -252,6 +249,8 @@ fn apply_settings(app: &tauri::AppHandle, settings: Settings) -> Result<(), Stri
     // While the hotkeys are off (tray), the new ones are registered when they're turned back on
     let hotkeys_changed = settings.hotkey != old.hotkey
         || settings.ask_hotkey != old.ask_hotkey
+        // A hotkey of modifiers alone reports presses or releases depending on it
+        || settings.recording_mode != old.recording_mode
         || settings.quick_ask.enabled != old.quick_ask.enabled
         || settings.select_edit_hotkey != old.select_edit_hotkey
         || settings.select_edit.enabled != old.select_edit.enabled;
@@ -870,13 +869,23 @@ fn unregister_hotkeys(app: &tauri::AppHandle) {
         log::warn!("Failed to unregister shortcuts: {}", e);
     }
     mouse::stop_all();
-    modifier_hotkey::stop();
+    modifier_hotkey::stop_all();
+}
+
+/// Throws an unfinished recording away, e.g. the hotkey was turned off or a
+/// chord of modifiers was spoiled by another key: nothing is pasted after it.
+fn cancel_recording(app: &tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    if state.recorder.cancel(app) {
+        ask::recording_cancelled();
+        typr_lib::transcribe_local::dictation_ended(app, &state.settings());
+    }
 }
 
 /// Listens to the dictation hotkey and, with quick ask on, to its own one.
 fn register_hotkeys(app: &tauri::AppHandle, settings: &Settings) -> Result<(), String> {
     unregister_hotkeys(app);
-    let dictation = register_dictation_hotkey(app, &settings.hotkey);
+    let dictation = register_dictation_hotkey(app, &settings.hotkey, settings.recording_mode);
     let ask = if settings.quick_ask.enabled {
         register_ask_hotkey(app, &settings.ask_hotkey, &settings.hotkey)
     } else {
@@ -890,12 +899,50 @@ fn register_hotkeys(app: &tauri::AppHandle, settings: &Settings) -> Result<(), S
     dictation.and(ask).and(select_edit)
 }
 
-/// Listens to `hotkey_str` for dictation: a key combination through the
-/// global shortcut plugin, or a single mouse button (MouseMiddle, MouseBack,
-/// MouseForward) through a mouse hook.
-fn register_dictation_hotkey(app: &tauri::AppHandle, hotkey_str: &str) -> Result<(), String> {
+/// Listens to `hotkey_str` for dictation: modifiers alone (e.g. Alt) through
+/// the keyboard hook, a single mouse button (MouseMiddle, MouseBack,
+/// MouseForward) through the mouse hook, or a key combination through the
+/// global shortcut plugin.
+fn register_dictation_hotkey(
+    app: &tauri::AppHandle,
+    hotkey_str: &str,
+    mode: RecordingMode,
+) -> Result<(), String> {
     let normalized = keyboard::canonical(hotkey_str);
     let hotkey_keys = HotkeyKeys::parse(&normalized);
+
+    if let Some(modifiers) = modifier_hotkey::Modifiers::parse_alone(&normalized) {
+        use modifier_hotkey::{Signal, Trigger};
+        // Push to talk needs the press itself; a toggle fires when let go,
+        // so Ctrl+C or Alt+Tab never starts a dictation
+        let trigger = match mode {
+            RecordingMode::PushToTalk => Trigger::Hold,
+            RecordingMode::Toggle => Trigger::OnRelease,
+        };
+        let handle = app.clone();
+        let name = normalized.clone();
+        modifier_hotkey::start(modifier_hotkey::Slot::Dictation, modifiers, trigger, move |signal| {
+            match (trigger, signal) {
+                (Trigger::Hold, Signal::Pressed) | (Trigger::OnRelease, Signal::Released) => {
+                    on_hotkey(&handle, true, &hotkey_keys, &name, Purpose::Dictation)
+                }
+                (Trigger::Hold, Signal::Released) => {
+                    on_hotkey(&handle, false, &hotkey_keys, &name, Purpose::Dictation)
+                }
+                (Trigger::Hold, Signal::Cancelled) => {
+                    log::debug!("Hotkey cancelled: {}", name);
+                    // A recording that is still opening is stopped by its
+                    // press handler once it sees the key is not held
+                    handle.state::<AppState>().ptt_held.store(false, Ordering::SeqCst);
+                    cancel_recording(&handle)
+                }
+                _ => {}
+            }
+        })
+        .map_err(|e| format!("Failed to use {} as the hotkey: {}", normalized, e))?;
+        log::info!("Hotkey of modifiers alone registered: {} ({:?})", normalized, mode);
+        return Ok(());
+    }
 
     if let Some(button) = mouse::MouseButton::parse(&normalized) {
         let handle = app.clone();
@@ -976,7 +1023,12 @@ fn register_ask_hotkey(app: &tauri::AppHandle, hotkey_str: &str, dictation: &str
     if let Some(modifiers) = modifier_hotkey::Modifiers::parse(&normalized) {
         let handle = app.clone();
         let name = normalized.clone();
-        modifier_hotkey::start(modifiers, move || on_ask_hotkey(&handle, None, &name))
+        let handler = move |signal| {
+            if signal == modifier_hotkey::Signal::Released {
+                on_ask_hotkey(&handle, None, &name);
+            }
+        };
+        modifier_hotkey::start(modifier_hotkey::Slot::Ask, modifiers, modifier_hotkey::Trigger::OnRelease, handler)
             .map_err(|e| format!("Failed to use {} as the quick ask hotkey: {}", normalized, e))?;
         log::info!("Quick ask hotkey registered: {} (modifiers alone)", normalized);
         return Ok(());
