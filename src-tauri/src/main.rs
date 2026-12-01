@@ -16,7 +16,7 @@ use typr_lib::postprocess::{self, ModelInfo};
 use typr_lib::recorder::{self, Outcome, Purpose, Recorder, RecordingState};
 use typr_lib::settings::{Engine, NoThinkMode, PostProvider, RecordingMode, Settings};
 use typr_lib::updates::{self, UpdateInfo};
-use typr_lib::{ask, audio, autostart, cleanup, history, i18n, links, modifier_hotkey, mouse, overlay, paste};
+use typr_lib::{ask, audio, autostart, cleanup, fullscreen, history, i18n, links, modifier_hotkey, mouse, overlay, paste};
 
 /// First check a little after startup, then this often
 const UPDATE_CHECK_DELAY: Duration = Duration::from_secs(15);
@@ -795,6 +795,15 @@ async fn push_to_talk_released(app: &tauri::AppHandle, state: &AppState) {
     }
 }
 
+/// Whether a fullscreen window should swallow the hotkeys now: the user
+/// asked for that (Basics → Fullscreen apps) and some window covers a screen.
+fn fullscreen_blocks(app: &tauri::AppHandle) -> bool {
+    if !app.state::<AppState>().settings.lock().unwrap().ignore_fullscreen {
+        return false;
+    }
+    fullscreen::any_window_fullscreen()
+}
+
 /// The hotkey (keys or a mouse button) went down (`pressed`) or up. The
 /// dictation and Select&Edit hotkeys share the recorder; `purpose` says
 /// what the recording is for.
@@ -813,6 +822,10 @@ fn on_hotkey(app: &tauri::AppHandle, pressed: bool, hotkey_keys: &HotkeyKeys, na
             let extra = hotkey_keys.extra_keys_held();
             if !extra.is_empty() {
                 log::info!("Hotkey ignored: other keys are held too ({})", extra.join(", "));
+                return;
+            }
+            if fullscreen_blocks(app) {
+                log::info!("Hotkey ignored: a window is fullscreen");
                 return;
             }
         }
@@ -851,6 +864,12 @@ fn on_ask_hotkey(app: &tauri::AppHandle, keys: Option<&HotkeyKeys>, name: &str) 
             log::info!("Quick ask hotkey ignored: other keys are held too ({})", extra.join(", "));
             return;
         }
+    }
+    // A fullscreen app swallows the hotkey that would open the window; one
+    // already open still closes
+    if !ask::is_open() && fullscreen_blocks(app) {
+        log::info!("Quick ask hotkey ignored: a window is fullscreen");
+        return;
     }
     let settings = app.state::<AppState>().settings();
     if !settings.quick_ask.enabled {

@@ -18,6 +18,7 @@ Typr is a lightweight desktop dictation app for Windows.
 ### Dictation & Text
 
 - **Global hotkey:** a key combination, one modifier key alone (like Alt) or a single mouse button (middle or side).
+- **Fullscreen apps:** the hotkeys can be ignored while a window covers a whole screen, so games and videos don't trigger a dictation.
 - **Local recognition** with [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp): Parakeet Ultra, Whisper Large v3, Large v3 Turbo and Qwen3 ASR 0.6B run on your computer, the audio never leaves it. They run on the GPU through Vulkan or on the CPU.
 - **Cloud speech-to-text providers:** Groq, AssemblyAI and Polza.AI
 - **Post-processing:** an AI model polishes the text before it is pasted, in different styles.

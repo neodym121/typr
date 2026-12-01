@@ -58,6 +58,8 @@ interface Settings {
   askHotkey: string;
   appendSpace: boolean;
   showIndicator: boolean;
+  /** Ignore the hotkeys while a window covers a whole screen */
+  ignoreFullscreen: boolean;
   /** "top-right" | "bottom-center" (just above the taskbar) */
   indicatorPosition: string;
   /** "en", "ru", or empty to follow the system */
@@ -175,6 +177,7 @@ const indicatorToggle = document.getElementById("indicator-toggle") as HTMLInput
 const indicatorPositionRow = document.getElementById("indicator-position-row")!;
 const indicatorPositionButtons = document.querySelectorAll<HTMLButtonElement>("#indicator-position .segment");
 const saveChatToggle = document.getElementById("save-chat-toggle") as HTMLInputElement;
+const fullscreenToggle = document.getElementById("fullscreen-toggle") as HTMLInputElement;
 const autostartToggle = document.getElementById("autostart-toggle") as HTMLInputElement;
 const updatesToggle = document.getElementById("updates-toggle") as HTMLInputElement;
 const updatesStatus = document.getElementById("updates-status")!;
@@ -514,6 +517,7 @@ function fillForm() {
   setIndicatorPosition(currentSettings.indicatorPosition === "bottom-center" ? "bottom-center" : "top-right");
   showIndicatorPosition();
   saveChatToggle.checked = Boolean(currentSettings.quickAsk.saveChat);
+  fullscreenToggle.checked = Boolean(currentSettings.ignoreFullscreen);
   updatesToggle.checked = currentSettings.checkUpdates !== false;
   if (getLanguage() !== resolveLanguage(currentSettings.language || "")) {
     applyLanguage(resolveLanguage(currentSettings.language || ""));
@@ -637,6 +641,7 @@ bind(indicatorToggle, () => {
 });
 bind(groqModel, () => (currentSettings.groqModel = groqModel.value));
 bind(saveChatToggle, () => (currentSettings.quickAsk.saveChat = saveChatToggle.checked));
+bind(fullscreenToggle, () => (currentSettings.ignoreFullscreen = fullscreenToggle.checked));
 bind(appendSpaceToggle, () => (currentSettings.appendSpace = appendSpaceToggle.checked));
 bind(polzaModel, () => (currentSettings.polzaModel = polzaModel.value.trim()));
 bind(polzaProvider, () => (currentSettings.polzaProvider = polzaProvider.value.trim()));

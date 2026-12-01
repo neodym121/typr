@@ -26,6 +26,8 @@ export interface HotkeysHost {
 /** Mouse buttons that can be the whole hotkey, by MouseEvent.button (mouse.rs) */
 const MOUSE_HOTKEYS: Record<number, string> = { 1: "MouseMiddle", 3: "MouseBack", 4: "MouseForward" };
 const MODIFIERS = ["Ctrl", "Alt", "Shift", "Super"];
+/** Modifiers that may be a hotkey on their own; the Windows key belongs to the system */
+const ALONE_MODIFIERS = ["Ctrl", "Alt", "Shift"];
 
 interface Recorder {
   button: HTMLElement;
@@ -161,7 +163,7 @@ function record(recorder: Recorder) {
     const keyName = keyIdentifier(e);
     // One modifier alone is a hotkey where the recorder allows it
     const keys = Array.from(strokeKeys);
-    const alone = keys.length === 1 && recorder.singleModifier && MODIFIERS.includes(keys[0]);
+    const alone = keys.length === 1 && recorder.singleModifier && ALONE_MODIFIERS.includes(keys[0]);
     if ((strokeKeys.size >= 2 && strokeKeys.size <= 3) || alone) {
       const hotkey = sortKeys(strokeKeys);
       const why = problem(hotkey);
@@ -179,7 +181,12 @@ function record(recorder: Recorder) {
     if (pressedKeys.size === 0 && strokeKeys.size > 0) {
       const loneModifier = keys.length === 1 && MODIFIERS.includes(keys[0]);
       strokeKeys.clear();
-      complain(t(recorder.singleModifier && !loneModifier ? "recording.needModifier" : "recording.needKeys"));
+      const why: MessageKey = !recorder.singleModifier
+        ? "recording.needKeys"
+        : loneModifier && keys[0] === "Super"
+          ? "recording.winAlone"
+          : "recording.needModifier";
+      complain(t(why));
     }
   };
 

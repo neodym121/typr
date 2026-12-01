@@ -7,8 +7,11 @@
 //! never trigger it. A dictation hotkey may also report the press itself
 //! (push to talk), and a single modifier works too, though tapping it then
 //! only counts when nothing else is pressed meanwhile. Nothing is swallowed,
-//! the keys still reach the app in front. The hook exists only while a
-//! hotkey of modifiers alone is set, and serves one hotkey per slot.
+//! the keys still reach the app in front, except a lone Alt: its events are
+//! hidden from the app (left Alt only), because Windows opens the window's
+//! menu on a lone Alt and the focus would leave the field being dictated
+//! into. The hook exists only while a hotkey of modifiers alone is set, and
+//! serves one hotkey per slot.
 
 const CTRL: u8 = 1;
 const SHIFT: u8 = 2;
@@ -44,8 +47,12 @@ impl Modifiers {
             bits |= bit;
             count += 1;
         }
-        // A repeated modifier ("Ctrl+Ctrl") is not a hotkey
-        (count >= least && bits.count_ones() == count).then_some(Modifiers(bits))
+        // A repeated modifier ("Ctrl+Ctrl") is not a hotkey, and neither is
+        // the Windows key alone: it belongs to the Start menu
+        if count < least || bits.count_ones() != count || (bits == WIN && count == 1) {
+            return None;
+        }
+        Some(Modifiers(bits))
     }
 }
 
@@ -236,6 +243,11 @@ mod imp {
         chord: Chord,
         trigger: Trigger,
         events: Sender<Signal>,
+        /// Hide left Alt from the app in front: a lone Alt press opens its
+        /// menu (or focuses its toolbar) in Windows, and that would take the
+        /// focus away from the field being dictated into. Right Alt stays as
+        /// it is, so AltGr keeps typing.
+        hide_alt: bool,
     }
 
     static BINDINGS: Mutex<[Option<Binding>; SLOTS]> = Mutex::new([None, None, None]);
@@ -282,7 +294,7 @@ mod imp {
     }
 
     /// Runs for every key event in the system: a little bookkeeping, and the
-    /// event always goes on.
+    /// event goes on — except a lone Alt, which the app in front never sees.
     unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if code == HC_ACTION as i32 {
             let info = &*(lparam as *const KBDLLHOOKSTRUCT);
@@ -294,8 +306,12 @@ mod imp {
                 let bit = modifier_bit(info.vkCode);
                 // The state of the other keys is current inside the hook
                 let released = released() & !bit.unwrap_or(0);
+                let mut hide = false;
                 let mut bindings = lock(&BINDINGS);
                 for binding in bindings.iter_mut().flatten() {
+                    if binding.hide_alt && info.vkCode == VK_LMENU {
+                        hide = true;
+                    }
                     let chord = &mut binding.chord;
                     let signal = match chord.forget(released) {
                         Some(signal) => Some(signal),
@@ -308,6 +324,11 @@ mod imp {
                     if let Some(signal) = signal.and_then(|signal| binding.trigger.pass(signal)) {
                         let _ = binding.events.send(signal);
                     }
+                }
+                drop(bindings);
+                if hide {
+                    // The chord saw the key; the window in front doesn't
+                    return 1;
                 }
             }
         }
@@ -383,6 +404,8 @@ mod imp {
             chord: Chord::new(modifiers),
             trigger,
             events,
+            // Only a lone Alt needs hiding; other modifiers do not open menus
+            hide_alt: modifiers.0 == super::ALT,
         });
 
         if hook_thread.is_none() {
@@ -466,6 +489,11 @@ mod tests {
         assert_eq!(Modifiers::parse_alone("Ctrl+Ctrl"), None);
         assert_eq!(Modifiers::parse_alone("Ctrl+Alt+KeyC"), None);
         assert_eq!(Modifiers::parse_alone(""), None);
+        // The Windows key alone belongs to the Start menu
+        assert_eq!(Modifiers::parse_alone("Super"), None);
+        assert_eq!(Modifiers::parse_alone("Win"), None);
+        assert_eq!(Modifiers::parse_alone("Super+Shift"), Some(Modifiers(WIN | SHIFT)));
+        assert_eq!(Modifiers::parse_alone("Ctrl+Super"), Some(Modifiers(CTRL | WIN)));
     }
 
     #[test]
