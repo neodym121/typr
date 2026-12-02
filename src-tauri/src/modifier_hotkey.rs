@@ -424,6 +424,17 @@ mod imp {
         let mut hook_thread = lock(&HOOK_THREAD);
         clear(slot.index(), &mut hook_thread);
     }
+
+    /// A key that never reached the hook (Escape cancelling a recording went
+    /// to its own hook): any held hotkey counts itself spoiled.
+    pub fn note_other_key() {
+        let mut bindings = lock(&BINDINGS);
+        for binding in bindings.iter_mut().flatten() {
+            if let Some(signal) = binding.chord.other_key().and_then(|signal| binding.trigger.pass(signal)) {
+                let _ = binding.events.send(signal);
+            }
+        }
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -440,6 +451,8 @@ mod imp {
     }
 
     pub fn stop(_slot: Slot) {}
+
+    pub fn note_other_key() {}
 }
 
 /// Makes `modifiers` the hotkey of `slot`: `handler` gets its signals, one
@@ -463,6 +476,13 @@ pub fn stop_all() {
     imp::stop(Slot::Dictation);
     imp::stop(Slot::Ask);
     imp::stop(Slot::SelectEdit);
+}
+
+/// A key was consumed for something else (Escape cancelling a recording went
+/// to its own hook): a hotkey of modifiers alone that is held counts itself
+/// spoiled, so letting its keys go doesn't fire it.
+pub fn note_other_key() {
+    imp::note_other_key();
 }
 
 #[cfg(test)]

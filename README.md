@@ -18,7 +18,6 @@ Typr is a lightweight desktop dictation app for Windows.
 ### Dictation & Text
 
 - **Global hotkey:** a key combination, one modifier key alone (like Alt) or a single mouse button (middle or side).
-- **Fullscreen apps:** the hotkeys can be ignored while a window covers a whole screen, so games and videos don't trigger a dictation.
 - **Local recognition** with [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp): Parakeet Ultra, Whisper Large v3, Large v3 Turbo and Qwen3 ASR 0.6B run on your computer, the audio never leaves it. They run on the GPU through Vulkan or on the CPU.
 - **Cloud speech-to-text providers:** Groq, AssemblyAI and Polza.AI
 - **Post-processing:** an AI model polishes the text before it is pasted, in different styles.
@@ -41,8 +40,8 @@ Typr is a lightweight desktop dictation app for Windows.
 GitHub Actions (`.github/workflows/build.yml`) builds one zip with the `.msi` installer and the portable `.exe` when a `v*` tag is pushed or the workflow is started manually:
 
 ```bash
-git tag v3.8.0
-git push origin v3.8.0
+git tag v3.8.1
+git push origin v3.8.1
 ```
 
 Local development needs [Rust](https://rustup.rs/) and [Node.js](https://nodejs.org/) 20+:
@@ -63,6 +62,7 @@ npm run tauri dev
 - Original project by [albertshiney](https://github.com/albertshiney/typr)
 - Quick Ask window: [Slint](https://slint.dev/) (Royalty-free license 2.0)
 - Icons: [Lucide](https://lucide.dev/) (ISC); flags: [Twemoji](https://github.com/jdecked/twemoji) (CC-BY 4.0)
+- Sounds: [hex](https://github.com/anomalyco/hex) by [anomalyco](https://github.com/anomalyco/)
 - AI tools were used in the development of this software
 
 ## License

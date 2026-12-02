@@ -17,7 +17,7 @@
             <img class="brand-mark" src="/assets/logo.svg" width="30" height="30" alt="" />
             <span class="brand-title">
               <span class="brand-name">Typr</span>
-              <span class="brand-version" id="version-text">v3.8.0</span>
+              <span class="brand-version" id="version-text">v3.8.1</span>
             </span>
           </div>
           <div id="status" data-state="ready" role="status" aria-live="polite">
@@ -110,6 +110,18 @@
             </div>
             <div class="pref">
               <div class="pref-text">
+                <label class="pref-name" for="sounds-toggle" data-i18n="general.sounds">Sounds</label>
+                <span class="pref-hint" data-i18n="general.soundsHint">A short cue when a recording starts, ends or is cancelled</span>
+              </div>
+              <div class="pref-control">
+                <label class="switch">
+                  <input type="checkbox" id="sounds-toggle" role="switch" checked />
+                  <span class="switch-track"><span class="switch-thumb"></span></span>
+                </label>
+              </div>
+            </div>
+            <div class="pref">
+              <div class="pref-text">
                 <label class="pref-name" for="save-chat-toggle" data-i18n="general.saveChat">Save chat</label>
                 <span class="pref-hint" data-i18n="general.saveChatHint">Keep the current Quick Ask conversation when its window closes</span>
               </div>
@@ -130,18 +142,6 @@
                   <input type="checkbox" id="fullscreen-toggle" role="switch" />
                   <span class="switch-track"><span class="switch-thumb"></span></span>
                 </label>
-              </div>
-            </div>
-            <div class="pref">
-              <div class="pref-text">
-                <span class="pref-name" data-i18n="general.language">Language</span>
-                <span class="pref-hint" data-i18n="general.languageHint">Interface language</span>
-              </div>
-              <div class="pref-control">
-                <div class="segmented" id="language-select">
-                  <button type="button" class="segment" data-lang="en" lang="en">English</button>
-                  <button type="button" class="segment" data-lang="ru" lang="ru">Русский</button>
-                </div>
               </div>
             </div>
             <div class="pref">
@@ -739,6 +739,18 @@
                       <input type="checkbox" id="autostart-toggle" role="switch" />
                       <span class="switch-track"><span class="switch-thumb"></span></span>
                     </label>
+                  </div>
+                </div>
+                <div class="pref">
+                  <div class="pref-text">
+                    <span class="pref-name" data-i18n="general.language">Language</span>
+                    <span class="pref-hint" data-i18n="general.languageHint">Interface language</span>
+                  </div>
+                  <div class="pref-control">
+                    <div class="segmented" id="language-select">
+                      <button type="button" class="segment" data-lang="en" lang="en">English</button>
+                      <button type="button" class="segment" data-lang="ru" lang="ru">Русский</button>
+                    </div>
                   </div>
                 </div>
                 <div class="pref">

@@ -350,7 +350,6 @@ button {
   font-weight: 500;
   text-align: left;
   cursor: pointer;
-  transition: color var(--ease), background var(--ease);
 }
 
 .nav-link:hover,

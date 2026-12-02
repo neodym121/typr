@@ -16,7 +16,7 @@ use typr_lib::postprocess::{self, ModelInfo};
 use typr_lib::recorder::{self, Outcome, Purpose, Recorder, RecordingState};
 use typr_lib::settings::{Engine, NoThinkMode, PostProvider, RecordingMode, Settings};
 use typr_lib::updates::{self, UpdateInfo};
-use typr_lib::{ask, audio, autostart, cleanup, fullscreen, history, i18n, links, modifier_hotkey, mouse, overlay, paste};
+use typr_lib::{ask, audio, autostart, cleanup, escape_key, fullscreen, history, i18n, links, modifier_hotkey, mouse, overlay, paste, sounds};
 
 /// First check a little after startup, then this often
 const UPDATE_CHECK_DELAY: Duration = Duration::from_secs(15);
@@ -292,6 +292,7 @@ fn apply_settings(app: &tauri::AppHandle, settings: Settings) -> Result<(), Stri
         history::set_limit(app, settings.history_limit());
     }
     app.state::<LocalEngine>().settings_changed(&old, &settings);
+    sounds::set_enabled(settings.sounds);
     *state.settings.lock().unwrap() = settings;
     if indicator_changed {
         sync_overlay(app);
@@ -733,10 +734,22 @@ fn begin_recording(app: &tauri::AppHandle, state: &AppState, purpose: Purpose) -
     if purpose == Purpose::Dictation {
         ask::recording_started(&settings);
     }
+    // Escape in the middle of it throws the recording away: the cancel sound
+    // plays and nothing is transcribed, pasted or kept in History
+    let handle = app.clone();
+    if let Err(e) = escape_key::start(move || cancel_recording(&handle)) {
+        log::warn!("Escape won't cancel the recording: {}", e);
+    } else if state.recorder.state() != RecordingState::Recording {
+        // The recording ended while the hook was installing
+        escape_key::stop();
+    }
     Ok(())
 }
 
 async fn finish_recording(app: &tauri::AppHandle, state: &AppState) -> Result<String, String> {
+    // The recording is over: Escape is its usual self again, and it must not
+    // swallow keys while the text is transcribed
+    escape_key::stop();
     let settings = state.settings();
     match state.recorder.stop_and_transcribe(app, &settings).await? {
         Outcome::Pasted(text) => {
@@ -894,6 +907,9 @@ fn unregister_hotkeys(app: &tauri::AppHandle) {
 /// Throws an unfinished recording away, e.g. the hotkey was turned off or a
 /// chord of modifiers was spoiled by another key: nothing is pasted after it.
 fn cancel_recording(app: &tauri::AppHandle) {
+    // A recording being cancelled no longer needs Escape (and the hook is
+    // not there when it was cancelled for some other reason)
+    escape_key::stop();
     let state = app.state::<AppState>();
     if state.recorder.cancel(app) {
         ask::recording_cancelled();
@@ -1264,6 +1280,7 @@ fn main() {
             app.state::<LocalEngine>().restore_runtime();
             log_environment(&startup_dir, &startup_settings);
             autostart::refresh();
+            sounds::set_enabled(startup_settings.sounds);
             // A question typed into the quick ask window's field reads them when sent
             ask::read_settings_with(|app| app.state::<AppState>().settings());
 

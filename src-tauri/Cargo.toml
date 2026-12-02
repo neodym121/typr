@@ -1,6 +1,6 @@
 [package]
 name = "typr"
-version = "3.8.0"
+version = "3.8.1"
 description = "Desktop dictation: speak, and the text is pasted into the active window"
 authors = ["neodym121"]
 edition = "2021"
@@ -53,13 +53,14 @@ flacenc = { version = "0.5", default-features = false }
 # Native recording overlay (layered window drawn without a WebView), the
 # keyboard state check and the mouse button hook for the hotkey, the GPU
 # list for local recognition,
-# the start-with-Windows entry, opening links in the browser and the
-# frameless main window's border colour
+# the start-with-Windows entry, opening links in the browser, the
+# frameless main window's border colour and the dictation sounds
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
+  "Win32_Media_Audio",
   "Win32_System_LibraryLoader",
   "Win32_System_ProcessStatus",
   "Win32_System_Registry",

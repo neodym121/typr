@@ -18,7 +18,6 @@ Typr — лёгкое приложение для голосового ввод�
 ### Диктовка & Текст
 
 - **Глобальный хоткей:** сочетание клавиш, один модификатор (например, Alt) или одна кнопка мыши (средняя или боковая).
-- **Полноэкранные приложения:** хоткеи можно отключить, пока какое-то окно занимает весь экран, чтобы игры и видео не запускали диктовку.
 - **Локальное распознавание** через [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp): Parakeet Ultra, Whisper Large v3, Large v3 Turbo и Qwen3 ASR 0.6B работают прямо на компьютере, звук никуда не уходит. Работают на видеокарте через Vulkan или на процессоре.
 - **Облачные провайдеры распознавания:** Groq, AssemblyAI и Polza.AI
 - **Постобработка:** нейросеть дорабатывает текст перед вставкой в разных стилях.
@@ -41,8 +40,8 @@ Typr — лёгкое приложение для голосового ввод�
 GitHub Actions (`.github/workflows/build.yml`) собирает один zip с установщиком `.msi` и портативным `.exe` при пуше тега вида `v*` или при ручном запуске workflow:
 
 ```bash
-git tag v3.8.0
-git push origin v3.8.0
+git tag v3.8.1
+git push origin v3.8.1
 ```
 
 Для локальной разработки нужны [Rust](https://rustup.rs/) и [Node.js](https://nodejs.org/) 20+:
@@ -63,6 +62,7 @@ npm run tauri dev
 - Оригинальный проект — [albertshiney](https://github.com/albertshiney/typr)
 - Окно Quick Ask: [Slint](https://slint.dev/) (лицензия Royalty-free 2.0)
 - Иконки: [Lucide](https://lucide.dev/) (ISC); флаги: [Twemoji](https://github.com/jdecked/twemoji) (CC-BY 4.0)
+- Звуки: [hex](https://github.com/anomalyco/hex) от [anomalyco](https://github.com/anomalyco/)
 - ИИ-инструменты использовались при разработке этого ПО
 
 ## Лицензия

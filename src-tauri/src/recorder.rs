@@ -10,6 +10,7 @@ use crate::cleanup::cleanup_text;
 use crate::overlay::{self, Indicator};
 use crate::selection;
 use crate::settings::{Engine, Settings};
+use crate::sounds::{self, Sound};
 use crate::{
     ask, history, net, paste, postprocess, transcribe_assemblyai, transcribe_groq, transcribe_local, transcribe_polza,
     translate,
@@ -183,6 +184,7 @@ impl Recorder {
                 0
             };
         }
+        sounds::play(Sound::Start);
         publish_state(app, RecordingState::Recording);
         log::info!("State: Ready → Recording");
         Ok(())
@@ -204,6 +206,7 @@ impl Recorder {
         // A capture still waiting for the keys to come up must not reach a
         // later recording
         selection::forget();
+        sounds::play(Sound::Cancel);
         publish_state(app, RecordingState::Ready);
         log::info!("Recording cancelled, audio discarded");
         true
@@ -225,6 +228,7 @@ impl Recorder {
             inner.selection_generation = 0;
             (inner.microphone.stop(), purpose, selection_generation)
         };
+        sounds::play(Sound::Stop);
         publish_state(app, RecordingState::Transcribing);
         log::info!("State: Recording → Transcribing");
 

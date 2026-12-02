@@ -572,6 +572,9 @@ pub struct Settings {
     /// Recording indicator that slides in at the edge of the screen while dictating
     #[serde(rename = "showIndicator")]
     pub show_indicator: bool,
+    /// Short cues when a recording starts, ends and is thrown away
+    #[serde(rename = "sounds")]
+    pub sounds: bool,
     /// Ignore the hotkeys while a window covers a whole screen
     #[serde(rename = "ignoreFullscreen")]
     pub ignore_fullscreen: bool,
@@ -621,6 +624,7 @@ impl Default for Settings {
             select_edit_hotkey: "Ctrl+Shift+E".to_string(),
             append_space: false,
             show_indicator: true,
+            sounds: true,
             ignore_fullscreen: false,
             indicator_position: IndicatorPosition::default(),
             language: String::new(),
@@ -703,7 +707,7 @@ impl Settings {
     /// only whether they are set.
     pub fn summary(&self) -> String {
         format!(
-            "engine={}, mode={}, hotkey={}, askHotkey={}, selectEditHotkey={}, appendSpace={}, mic='{}', recognitionLanguage={}, fallbackLocal={}, apiKeys={}, groqModel={}, polzaModel={}, polzaProvider={}, assemblyaiModel={}, localModel={}, localBackend={}, localUnload={}, showIndicator={}, ignoreFullscreen={}, indicatorPosition={}, language={}, historyLimit={}, postProcess={}, quickAsk={}, selectEdit={}, checkUpdates={}, developerMode={}",
+            "engine={}, mode={}, hotkey={}, askHotkey={}, selectEditHotkey={}, appendSpace={}, mic='{}', recognitionLanguage={}, fallbackLocal={}, apiKeys={}, groqModel={}, polzaModel={}, polzaProvider={}, assemblyaiModel={}, localModel={}, localBackend={}, localUnload={}, showIndicator={}, sounds={}, ignoreFullscreen={}, indicatorPosition={}, language={}, historyLimit={}, postProcess={}, quickAsk={}, selectEdit={}, checkUpdates={}, developerMode={}",
             self.engine,
             self.recording_mode,
             self.hotkey,
@@ -722,6 +726,7 @@ impl Settings {
             or_auto(&self.local_backend),
             self.local_unload,
             self.show_indicator,
+            self.sounds,
             self.ignore_fullscreen,
             self.indicator_position,
             if self.language.is_empty() { "system" } else { self.language.as_str() },
@@ -826,6 +831,7 @@ impl Settings {
         changed("historyLimit", &old.history_limit(), &self.history_limit());
         changed("appendSpace", &old.append_space, &self.append_space);
         changed("showIndicator", &old.show_indicator, &self.show_indicator);
+        changed("sounds", &old.sounds, &self.sounds);
         changed("ignoreFullscreen", &old.ignore_fullscreen, &self.ignore_fullscreen);
         changed("indicatorPosition", &old.indicator_position, &self.indicator_position);
         changed("checkUpdates", &old.check_updates, &self.check_updates);
@@ -964,6 +970,7 @@ mod tests {
         assert!(!settings.post_process.translate);
         assert_eq!(settings.post_process.translate_to, TranslationLanguage::English);
         assert!(settings.show_indicator);
+        assert!(settings.sounds);
         assert!(!settings.ignore_fullscreen);
         assert_eq!(settings.indicator_position, IndicatorPosition::TopRight);
         assert!(settings.check_updates);
@@ -983,6 +990,7 @@ mod tests {
         assert_eq!(settings.select_edit, SelectEdit::default());
         assert_eq!(settings.select_edit_hotkey, "Ctrl+Shift+E");
         assert!(settings.show_indicator);
+        assert!(settings.sounds);
         assert!(!settings.ignore_fullscreen);
         assert_eq!(settings.indicator_position, IndicatorPosition::TopRight);
         assert!(settings.fallback_local);

@@ -58,6 +58,8 @@ interface Settings {
   askHotkey: string;
   appendSpace: boolean;
   showIndicator: boolean;
+  /** Short cues when a recording starts, ends or is cancelled */
+  sounds: boolean;
   /** Ignore the hotkeys while a window covers a whole screen */
   ignoreFullscreen: boolean;
   /** "top-right" | "bottom-center" (just above the taskbar) */
@@ -176,6 +178,7 @@ const micSelect = document.getElementById("mic-select") as HTMLSelectElement;
 const indicatorToggle = document.getElementById("indicator-toggle") as HTMLInputElement;
 const indicatorPositionRow = document.getElementById("indicator-position-row")!;
 const indicatorPositionButtons = document.querySelectorAll<HTMLButtonElement>("#indicator-position .segment");
+const soundsToggle = document.getElementById("sounds-toggle") as HTMLInputElement;
 const saveChatToggle = document.getElementById("save-chat-toggle") as HTMLInputElement;
 const fullscreenToggle = document.getElementById("fullscreen-toggle") as HTMLInputElement;
 const autostartToggle = document.getElementById("autostart-toggle") as HTMLInputElement;
@@ -516,6 +519,7 @@ function fillForm() {
   indicatorToggle.checked = currentSettings.showIndicator !== false;
   setIndicatorPosition(currentSettings.indicatorPosition === "bottom-center" ? "bottom-center" : "top-right");
   showIndicatorPosition();
+  soundsToggle.checked = currentSettings.sounds !== false;
   saveChatToggle.checked = Boolean(currentSettings.quickAsk.saveChat);
   fullscreenToggle.checked = Boolean(currentSettings.ignoreFullscreen);
   updatesToggle.checked = currentSettings.checkUpdates !== false;
@@ -639,6 +643,7 @@ bind(indicatorToggle, () => {
   currentSettings.showIndicator = indicatorToggle.checked;
   showIndicatorPosition();
 });
+bind(soundsToggle, () => (currentSettings.sounds = soundsToggle.checked));
 bind(groqModel, () => (currentSettings.groqModel = groqModel.value));
 bind(saveChatToggle, () => (currentSettings.quickAsk.saveChat = saveChatToggle.checked));
 bind(fullscreenToggle, () => (currentSettings.ignoreFullscreen = fullscreenToggle.checked));
