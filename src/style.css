@@ -387,13 +387,11 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
-/* The Settings button at the very bottom, under a hairline, and the update
-   link above it */
+/* The Settings button at the very bottom and the update link above it */
 .sidebar-bottom {
   display: grid;
   gap: 6px;
   padding-top: 8px;
-  border-top: 1px solid var(--border);
 }
 
 /* A newer release: a small link above the Settings button */
@@ -809,6 +807,12 @@ kbd.inline-kbd:hover {
   padding-bottom: 14px;
 }
 
+/* The field belongs to the Style row above it: no hairline between them,
+   which otherwise lands on the field's rounded top corners */
+.pref:has(+ .custom-prompt) {
+  border-bottom: none;
+}
+
 .custom-prompt textarea {
   display: block;
   width: 100%;
@@ -824,10 +828,6 @@ kbd.inline-kbd:hover {
   line-height: 1.45;
   outline: none;
   transition: border-color var(--ease);
-}
-
-.custom-prompt textarea:hover {
-  border-color: var(--border-hover);
 }
 
 .custom-prompt textarea:focus {
@@ -1094,10 +1094,6 @@ kbd.inline-kbd:hover {
   pointer-events: none;
 }
 
-.dropdown-trigger:hover {
-  border-color: var(--border-hover);
-}
-
 .dropdown-trigger:focus-visible,
 .dropdown.open .dropdown-trigger {
   border-color: var(--border-focus);
@@ -1223,8 +1219,8 @@ kbd.inline-kbd:hover {
 /* ── Text fields ────────────────────────────────────── */
 
 /* Fields and native selects look alike: an inset box with a hairline that
-   brightens on hover and gets a halo with the focus. (The selects are
-   mostly hidden under dropdown.ts's lists.) */
+   gets a halo with the focus. (The selects are mostly hidden under
+   dropdown.ts's lists.) */
 select,
 input[type="text"],
 input[type="password"],
@@ -1254,10 +1250,6 @@ select {
 select option {
   background: var(--surface-card);
   color: var(--text-primary);
-}
-
-:is(select, input[type="text"], input[type="password"], input[type="search"]):hover {
-  border-color: var(--border-hover);
 }
 
 :is(select, input[type="text"], input[type="password"], input[type="search"]):focus {
@@ -1402,10 +1394,6 @@ input[type="search"]::-webkit-search-cancel-button {
   border-radius: 50%;
   background: var(--text-muted);
   transition: transform var(--ease), background var(--ease);
-}
-
-.switch:hover .switch-track {
-  border-color: var(--border-hover);
 }
 
 .switch input:checked + .switch-track {
