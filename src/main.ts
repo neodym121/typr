@@ -66,6 +66,9 @@ interface Settings {
   indicatorPosition: string;
   /** "en", "ru", or empty to follow the system */
   language: string;
+  /** Runs what is dictated into Quick Ask and Select&Edit through the
+   *  Post-processing style first */
+  postProcessAssistants: boolean;
   /** How many of the latest dictations History keeps: 5, 10 or 20, or 0 (Off) */
   historyLimit: number;
   postProcess: PostProcessSettings;
@@ -203,6 +206,7 @@ const languageButtons = document.querySelectorAll<HTMLButtonElement>("#language-
 const modeButtons = document.querySelectorAll<HTMLButtonElement>("#recording-mode [data-mode]");
 const appendSpaceToggle = document.getElementById("append-space-toggle") as HTMLInputElement;
 const devModeToggle = document.getElementById("dev-mode-toggle") as HTMLInputElement;
+const assistantsPostToggle = document.getElementById("assistants-post-toggle") as HTMLInputElement;
 const tabDeveloper = document.getElementById("tab-developer")!;
 // On the sidebar's Settings button and on the Developer tab
 const devBadges = document.querySelectorAll<HTMLElement>(".dev-badge");
@@ -522,6 +526,7 @@ function fillForm() {
   soundsToggle.checked = currentSettings.sounds !== false;
   saveChatToggle.checked = Boolean(currentSettings.quickAsk.saveChat);
   fullscreenToggle.checked = Boolean(currentSettings.ignoreFullscreen);
+  assistantsPostToggle.checked = Boolean(currentSettings.postProcessAssistants);
   updatesToggle.checked = currentSettings.checkUpdates !== false;
   if (getLanguage() !== resolveLanguage(currentSettings.language || "")) {
     applyLanguage(resolveLanguage(currentSettings.language || ""));
@@ -647,6 +652,7 @@ bind(soundsToggle, () => (currentSettings.sounds = soundsToggle.checked));
 bind(groqModel, () => (currentSettings.groqModel = groqModel.value));
 bind(saveChatToggle, () => (currentSettings.quickAsk.saveChat = saveChatToggle.checked));
 bind(fullscreenToggle, () => (currentSettings.ignoreFullscreen = fullscreenToggle.checked));
+bind(assistantsPostToggle, () => (currentSettings.postProcessAssistants = assistantsPostToggle.checked));
 bind(appendSpaceToggle, () => (currentSettings.appendSpace = appendSpaceToggle.checked));
 bind(polzaModel, () => (currentSettings.polzaModel = polzaModel.value.trim()));
 bind(polzaProvider, () => (currentSettings.polzaProvider = polzaProvider.value.trim()));

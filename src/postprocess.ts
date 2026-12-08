@@ -16,7 +16,7 @@ export type PostProviderSettings = ProviderSettings;
 
 export interface PostProcessSettings extends ProviderConfig {
   enabled: boolean;
-  /** "chill" | "proper" | "custom" */
+  /** "base" | "custom" */
   preset: string;
   customPrompt: string;
   /** The same model translates every dictation into `translateTo`, with
@@ -29,14 +29,14 @@ export interface PostProcessSettings extends ProviderConfig {
   noThinkMode: string;
 }
 
-type Preset = "chill" | "proper" | "custom";
+type Preset = "base" | "custom";
 
 export interface PostProcessHost {
   settings: () => { postProcess: PostProcessSettings };
   save: () => void;
 }
 
-const PRESETS: Preset[] = ["chill", "proper", "custom"];
+const PRESETS: Preset[] = ["base", "custom"];
 
 /** Languages to translate into (TranslationLanguage in settings.rs), each
  *  with the Twemoji file of its flag in src/flags */
@@ -97,7 +97,7 @@ function settings(): PostProcessSettings {
 
 function currentPreset(): Preset {
   const preset = settings().preset as Preset;
-  return PRESETS.includes(preset) ? preset : "proper";
+  return PRESETS.includes(preset) ? preset : "base";
 }
 
 function currentLanguage(): string {
@@ -243,7 +243,7 @@ export function initPostProcess(appHost: PostProcessHost) {
 
   presetButtons.forEach((button) => {
     button.addEventListener("click", () => {
-      settings().preset = button.dataset.preset || "proper";
+      settings().preset = button.dataset.preset || "base";
       host!.save();
       renderPreset();
     });

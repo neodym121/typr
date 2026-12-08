@@ -17,7 +17,7 @@
             <img class="brand-mark" src="/assets/logo.svg" width="30" height="30" alt="" />
             <span class="brand-title">
               <span class="brand-name">Typr</span>
-              <span class="brand-version" id="version-text">v3.8.1</span>
+              <span class="brand-version" id="version-text">v3.8.2</span>
             </span>
           </div>
           <div id="status" data-state="ready" role="status" aria-live="polite">
@@ -375,8 +375,7 @@
               </div>
               <div class="pref-control">
                 <div class="segmented" id="post-presets">
-                  <button type="button" class="segment" data-preset="chill" data-i18n="post.chill">Chill</button>
-                  <button type="button" class="segment" data-preset="proper" data-i18n="post.proper">Proper</button>
+                  <button type="button" class="segment" data-preset="base" data-i18n="post.base">Base</button>
                   <button type="button" class="segment" data-preset="custom" data-i18n="post.custom">Custom</button>
                 </div>
               </div>
@@ -751,6 +750,18 @@
                       <button type="button" class="segment" data-lang="en" lang="en">English</button>
                       <button type="button" class="segment" data-lang="ru" lang="ru">Русский</button>
                     </div>
+                  </div>
+                </div>
+                <div class="pref">
+                  <div class="pref-text">
+                    <label class="pref-name" for="assistants-post-toggle" data-i18n="general.assistantsPost">Post-Processing for assistants</label>
+                    <span class="pref-hint" data-i18n="general.assistantsPostHint">Runs text dictated into Quick Ask and Select&amp;Edit through the Post-processing style</span>
+                  </div>
+                  <div class="pref-control">
+                    <label class="switch">
+                      <input type="checkbox" id="assistants-post-toggle" role="switch" />
+                      <span class="switch-track"><span class="switch-thumb"></span></span>
+                    </label>
                   </div>
                 </div>
                 <div class="pref">

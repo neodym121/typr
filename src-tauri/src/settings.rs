@@ -125,11 +125,10 @@ string_enum! {
 }
 
 string_enum! {
-    /// Post-processing style.
-    Preset (default Proper) {
-        Chill = "chill",
-        /// "official" is the old name of this preset
-        Proper = "proper" | "official",
+    /// Post-processing style. The removed presets ("chill", "proper" and the
+    /// older "official") read as the default.
+    Preset (default Base) {
+        Base = "base",
         Custom = "custom",
     }
 }
@@ -582,6 +581,10 @@ pub struct Settings {
     pub indicator_position: IndicatorPosition,
     /// Interface language: "en", "ru", or empty to follow the system
     pub language: String,
+    /// Runs what is dictated into Quick Ask and Select&Edit through the
+    /// Post-processing style first (never translated)
+    #[serde(rename = "postProcessAssistants")]
+    pub post_process_assistants: bool,
     /// How many of the latest dictations History keeps: 5, 10 or 20, or 0
     /// (Off): new dictations aren't kept, uploaded files and the ones
     /// already there stay
@@ -628,6 +631,7 @@ impl Default for Settings {
             ignore_fullscreen: false,
             indicator_position: IndicatorPosition::default(),
             language: String::new(),
+            post_process_assistants: false,
             history_limit: 20,
             post_process: PostProcess::default(),
             quick_ask: QuickAsk::default(),
@@ -707,7 +711,7 @@ impl Settings {
     /// only whether they are set.
     pub fn summary(&self) -> String {
         format!(
-            "engine={}, mode={}, hotkey={}, askHotkey={}, selectEditHotkey={}, appendSpace={}, mic='{}', recognitionLanguage={}, fallbackLocal={}, apiKeys={}, groqModel={}, polzaModel={}, polzaProvider={}, assemblyaiModel={}, localModel={}, localBackend={}, localUnload={}, showIndicator={}, sounds={}, ignoreFullscreen={}, indicatorPosition={}, language={}, historyLimit={}, postProcess={}, quickAsk={}, selectEdit={}, checkUpdates={}, developerMode={}",
+            "engine={}, mode={}, hotkey={}, askHotkey={}, selectEditHotkey={}, appendSpace={}, mic='{}', recognitionLanguage={}, fallbackLocal={}, apiKeys={}, groqModel={}, polzaModel={}, polzaProvider={}, assemblyaiModel={}, localModel={}, localBackend={}, localUnload={}, showIndicator={}, sounds={}, ignoreFullscreen={}, indicatorPosition={}, language={}, assistantsPostProcess={}, historyLimit={}, postProcess={}, quickAsk={}, selectEdit={}, checkUpdates={}, developerMode={}",
             self.engine,
             self.recording_mode,
             self.hotkey,
@@ -730,6 +734,7 @@ impl Settings {
             self.ignore_fullscreen,
             self.indicator_position,
             if self.language.is_empty() { "system" } else { self.language.as_str() },
+            self.post_process_assistants,
             self.history_limit(),
             self.post_process_summary(),
             self.quick_ask_summary(),
@@ -828,6 +833,7 @@ impl Settings {
         changed("localBackend", &old.local_backend, &self.local_backend);
         changed("localUnload", &old.local_unload, &self.local_unload);
         changed("language", &old.language, &self.language);
+        changed("postProcessAssistants", &old.post_process_assistants, &self.post_process_assistants);
         changed("historyLimit", &old.history_limit(), &self.history_limit());
         changed("appendSpace", &old.append_space, &self.append_space);
         changed("showIndicator", &old.show_indicator, &self.show_indicator);
@@ -956,7 +962,7 @@ mod tests {
         assert!(!settings.append_space);
         assert!(!settings.post_process.enabled);
         assert_eq!(settings.post_process.provider, PostProvider::Gemini);
-        assert_eq!(settings.post_process.preset, Preset::Proper);
+        assert_eq!(settings.post_process.preset, Preset::Base);
         assert_eq!(settings.polza_model, "openai/whisper-large-v3");
         assert_eq!(settings.assemblyai_model, "universal-3-5-pro");
         assert_eq!(settings.recognition_language, "");
@@ -965,6 +971,7 @@ mod tests {
         assert_eq!(settings.local_backend, "");
         assert_eq!(settings.local_unload, "5m");
         assert_eq!(settings.language, "");
+        assert!(!settings.post_process_assistants);
         assert_eq!(settings.history_limit, 20);
         assert_eq!(settings.recording_mode, RecordingMode::PushToTalk);
         assert!(!settings.post_process.translate);
@@ -989,6 +996,7 @@ mod tests {
         assert_eq!(settings.quick_ask, QuickAsk::default());
         assert_eq!(settings.select_edit, SelectEdit::default());
         assert_eq!(settings.select_edit_hotkey, "Ctrl+Shift+E");
+        assert!(!settings.post_process_assistants);
         assert!(settings.show_indicator);
         assert!(settings.sounds);
         assert!(!settings.ignore_fullscreen);
@@ -1021,7 +1029,10 @@ mod tests {
         for &provider in PostProvider::ALL {
             assert_eq!(PostProvider::parse(provider.id()), Some(provider));
         }
-        assert_eq!(Preset::from("official".to_string()), Preset::Proper);
+        for id in ["chill", "proper", "official"] {
+            assert_eq!(Preset::parse(id), None);
+            assert_eq!(Preset::from(id.to_string()), Preset::Base);
+        }
         assert_eq!(RecordingMode::from("toggle".to_string()), RecordingMode::Toggle);
         for &position in IndicatorPosition::ALL {
             assert_eq!(IndicatorPosition::parse(position.id()), Some(position));
@@ -1141,9 +1152,14 @@ mod tests {
     }
 
     #[test]
-    fn test_official_preset_migrated_to_proper() {
-        let scratch = Scratch::with_config("preset", r#"{"microphone":"default","postProcess":{"preset":"official"}}"#);
-        assert_eq!(Settings::load(&scratch.0).post_process.preset, Preset::Proper);
+    fn test_removed_presets_read_as_base() {
+        for id in ["chill", "proper", "official"] {
+            let scratch = Scratch::with_config(
+                &format!("preset-{id}"),
+                &format!(r#"{{"microphone":"default","postProcess":{{"preset":"{id}"}}}}"#),
+            );
+            assert_eq!(Settings::load(&scratch.0).post_process.preset, Preset::Base);
+        }
     }
 
     #[test]

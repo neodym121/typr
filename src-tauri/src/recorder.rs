@@ -315,7 +315,8 @@ async fn process(
             text,
             selected.chars().count()
         );
-        let edited = postprocess::edit_selection(settings, &text, &selected).await?;
+        let instruction = for_assistant(settings, text).await;
+        let edited = postprocess::edit_selection(settings, &instruction, &selected).await?;
         paste::paste_text(&edited)?;
         log::info!("Select&Edit pasted the result in place of the selection");
         return Ok(Outcome::Pasted(edited));
@@ -330,7 +331,8 @@ async fn process(
     // Something was selected, or the quick ask window is open: the
     // speech is a question for the model, not text to paste
     if let Some(question) = ask::claim(settings).await {
-        ask::ask(app, settings, question, &text).await?;
+        let question_text = for_assistant(settings, text).await;
+        ask::ask(app, settings, question, &question_text).await?;
         return Ok(Outcome::Asked);
     }
 
@@ -389,6 +391,29 @@ async fn process(
     }
 
     Ok(Outcome::Pasted(text))
+}
+
+/// What Quick Ask and Select&Edit get while "Post-Processing for assistants"
+/// is on: the speech through the Post-processing style (never translated).
+/// A failure leaves the text as transcribed.
+async fn for_assistant(settings: &Settings, text: String) -> String {
+    if !settings.post_process_assistants || !settings.post_process.enabled {
+        return text;
+    }
+    match postprocess::process(settings, &text, None).await {
+        Ok(edited) if !edited.trim().is_empty() => {
+            log::info!("Post-processing for the assistant: {}", edited);
+            edited
+        }
+        Ok(_) => {
+            log::warn!("Post-processing for the assistant returned nothing, using the text as transcribed");
+            text
+        }
+        Err(e) => {
+            log::warn!("Post-processing for the assistant failed, using the text as transcribed: {}", e);
+            text
+        }
+    }
 }
 
 /// Sends the recording to the cloud engine. If that fails for any reason
