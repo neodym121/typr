@@ -216,26 +216,26 @@ fn render(look: Look, t: f32, width: usize, height: usize, center_y: f32, scale:
     // The halo reaches at most 4.5 logical px past the disc
     let reach = radius + 8.0 * s;
 
-    let dark = paint(31, 30, 29, 0.94);
+    let dark = paint(19, 19, 18, 0.94);
     let accent = paint(217, 119, 87, 1.0);
-    let light = paint(248, 248, 246, 1.0);
-    let muted = paint(156, 154, 146, 1.0);
+    let light = paint(230, 229, 226, 1.0);
+    let muted = paint(131, 130, 126, 1.0);
 
     // fill, border, icon, optional halo (paint, extra radius in logical px)
     let (fill, border, icon, halo) = match look {
-        Look::Idle => (dark, paint(248, 248, 246, 0.14), muted, None),
+        Look::Idle => (dark, paint(230, 229, 226, 0.14), muted, None),
         Look::Recording => {
             // Ring that grows and fades, then comes back (1.4 s cycle)
             let phase = (t / 1.4).fract();
             let wave = if phase < 0.5 { phase * 2.0 } else { (1.0 - phase) * 2.0 };
             (
                 accent,
-                paint(248, 248, 246, 0.22),
+                paint(230, 229, 226, 0.22),
                 light,
                 Some((paint(217, 119, 87, 0.5 * (1.0 - wave)), 4.0 * wave)),
             )
         }
-        Look::Transcribing => (dark, paint(248, 248, 246, 0.2), light, None),
+        Look::Transcribing => (dark, paint(230, 229, 226, 0.2), light, None),
         Look::Error => (dark, accent, accent, Some((paint(217, 119, 87, 0.35), 3.0))),
     };
     let spinner_head = t * TAU / 0.9;

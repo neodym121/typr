@@ -32,8 +32,8 @@ component SetupChoiceCard inherits TouchArea {
             width: max(0px, parent.width - 2px);
             height: max(0px, parent.height - 2px);
             border-radius: 11px;
-            background: root.selected ? #3d3d3a
-                : (root.choice-enabled && root.has-hover ? #343431 : Theme.surface-card);
+            background: root.selected ? #31302e
+                : (root.choice-enabled && root.has-hover ? #292826 : Theme.surface-card);
         }
 
         VerticalLayout {
@@ -101,8 +101,8 @@ component SetupModelCard inherits Rectangle {
             width: max(0px, parent.width - 2px);
             height: max(0px, parent.height - 2px);
             border-radius: 11px;
-            background: root.item.selected ? #3d3d3a
-                : (card-ta.has-hover ? #343431 : Theme.surface-card);
+            background: root.item.selected ? #31302e
+                : (card-ta.has-hover ? #292826 : Theme.surface-card);
         }
 
         VerticalLayout {

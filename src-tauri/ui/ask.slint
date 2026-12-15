@@ -50,24 +50,24 @@ export struct Message {
 }
 
 export global Theme {
-    out property <color> dot-fill: #1f1e1df0;
-    out property <color> card-fill: #1f1e1df7;
-    out property <color> hairline: #f8f8f624;
-    out property <color> border: #f8f8f614;
-    out property <color> text: #d6d4cb;
-    out property <color> text-strong: #f8f8f6;
-    out property <color> text-muted: #9c9a92;
+    out property <color> dot-fill: #131312f0;
+    out property <color> card-fill: #181716f7;
+    out property <color> hairline: #e6e5e221;
+    out property <color> border: #e6e5e214;
+    out property <color> text: #b8b7b2;
+    out property <color> text-strong: #e6e5e2;
+    out property <color> text-muted: #83827e;
     out property <color> accent: #d97757;
     out property <color> accent-light: #e8a88f;
     in-out property <string> mono: "Consolas";
     // The page's translucent fills and lines as they look over the card
     out property <color> code-fill: self.card-fill.mix(#000000, 0.72);
-    out property <color> code-edge: self.code-fill.mix(#f8f8f6, 0.92);
-    out property <color> question-fill: self.card-fill.mix(#f8f8f6, 0.93);
-    out property <color> question-edge: self.question-fill.mix(#f8f8f6, 0.92);
-    out property <color> key-fill: self.card-fill.mix(#f8f8f6, 0.95);
-    out property <color> key-edge: self.key-fill.mix(#f8f8f6, 0.86);
-    out property <color> card-edge: self.card-fill.mix(#f8f8f6, 0.86);
+    out property <color> code-edge: self.code-fill.mix(#e6e5e2, 0.92);
+    out property <color> question-fill: self.card-fill.mix(#e6e5e2, 0.93);
+    out property <color> question-edge: self.question-fill.mix(#e6e5e2, 0.92);
+    out property <color> key-fill: self.card-fill.mix(#e6e5e2, 0.95);
+    out property <color> key-edge: self.key-fill.mix(#e6e5e2, 0.86);
+    out property <color> card-edge: self.card-fill.mix(#e6e5e2, 0.86);
     out property <color> card-edge-listening: self.card-fill.mix(#d97757, 0.25);
     // The text field: an orange edge, dimmer while another window has the
     // keyboard
@@ -157,7 +157,7 @@ component TypingDots inherits HorizontalLayout {
             width: 5px;
             height: 5px;
             border-radius: 2.5px;
-            background: #f8f8f680;
+            background: #e6e5e280;
             opacity: 0.25 + 0.75 * parent.e;
         }
     }
@@ -170,7 +170,7 @@ component CodeCopyButton inherits Rectangle {
     width: 24px;
     height: 24px;
     border-radius: 6px;
-    background: ta.has-hover ? #f8f8f614 : transparent;
+    background: ta.has-hover ? #e6e5e214 : transparent;
     animate background { duration: 120ms; }
     property <color> ink: ta.has-hover || root.copied ? Theme.text-strong : Theme.text-muted;
     if !root.copied: Icon {
@@ -200,7 +200,7 @@ component NewChatButton inherits Rectangle {
     width: 24px;
     height: 24px;
     border-radius: 6px;
-    background: ta.has-hover && root.shown ? #f8f8f614 : transparent;
+    background: ta.has-hover && root.shown ? #e6e5e214 : transparent;
     opacity: root.shown ? 1 : 0;
     animate opacity {
         delay: root.fade-delay;
@@ -247,7 +247,7 @@ component BlockView inherits VerticalLayout {
             y: root.block.joined ? -root.block.gap : 0px;
             width: 2px;
             height: parent.height - self.y;
-            background: #f8f8f633;
+            background: #e6e5e233;
         }
         if root.block.kind == 2: Text {
             x: parent.indent;
@@ -396,7 +396,7 @@ component AnswerView inherits TouchArea {
         border-radius: 8px;
         background: root.flashing
             ? Theme.accent.with-alpha(0.16 * (1 - (1 - root.flash) * (1 - root.flash)))
-            : (root.copyable && root.has-hover && !root.code-hover) ? #f8f8f606 : transparent;
+            : (root.copyable && root.has-hover && !root.code-hover) ? #e6e5e206 : transparent;
         animate background {
             duration: 160ms;
             enabled: !root.flashing;
@@ -526,7 +526,7 @@ component QuestionView inherits Rectangle {
             y: 4px;
             width: 2px;
             height: quote.height;
-            background: #f8f8f633;
+            background: #e6e5e233;
         }
         quote := Text {
             x: 11px + 9px;
@@ -1067,10 +1067,10 @@ export component AskWindow inherits Window {
             background: !root.open ? Theme.dot-fill
                 : root.phase == 2 ? transparent
                 : root.phase == 1 ? Theme.accent
-                : root.phase == 3 ? #f8f8f699 : #f8f8f64d;
+                : root.phase == 3 ? #e6e5e299 : #e6e5e24d;
             animate background { duration: 260ms; }
             border-width: root.open ? 0px : 1px;
-            border-color: #f8f8f633;
+            border-color: #e6e5e233;
             opacity: 1 - 0.6 * self.breathe;
 
             breath := Wave {
@@ -1108,7 +1108,7 @@ export component AskWindow inherits Window {
             if root.open && root.phase == 2: Rectangle {
                 border-radius: self.width / 2;
                 border-width: 2px;
-                border-color: #f8f8f629;
+                border-color: #e6e5e229;
             }
             if (root.state == 0 && !root.empty) || (root.open && root.phase == 2): Spinner {
                 width: parent.width;
@@ -1137,7 +1137,7 @@ export component AskWindow inherits Window {
             width: 24px;
             height: 24px;
             border-radius: 6px;
-            background: edit-ta.has-hover && !root.typing ? #f8f8f614 : transparent;
+            background: edit-ta.has-hover && !root.typing ? #e6e5e214 : transparent;
             opacity: root.content-in ? 1 : 0;
             animate opacity { duration: 160ms; }
             animate background { duration: 120ms; }
@@ -1183,7 +1183,7 @@ export component AskWindow inherits Window {
             width: 24px;
             height: 24px;
             border-radius: 6px;
-            background: send-ta.has-hover && self.ready ? #f8f8f614 : transparent;
+            background: send-ta.has-hover && self.ready ? #e6e5e214 : transparent;
             opacity: root.field-tall && root.content-in ? 1 : 0;
             animate y {
                 duration: 200ms;
@@ -1218,7 +1218,7 @@ export component AskWindow inherits Window {
             width: 24px;
             height: 24px;
             border-radius: 6px;
-            background: close-ta.has-hover ? #f8f8f614 : transparent;
+            background: close-ta.has-hover ? #e6e5e214 : transparent;
             opacity: root.content-in ? 1 : 0;
             animate opacity { duration: 160ms; }
             animate background { duration: 120ms; }

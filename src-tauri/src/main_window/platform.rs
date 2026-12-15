@@ -68,7 +68,7 @@ pub const DEFAULT_HEIGHT: f32 = 600.0;
 pub const MIN_WIDTH: f32 = 700.0;
 pub const MIN_HEIGHT: f32 = 500.0;
 const RESIZE_EDGE_DP: f32 = 6.0;
-const DWM_BORDER_COLOR: u32 = 0x003a_3d3d; // #3d3d3a (--surface-raised)
+const DWM_BORDER_COLOR: u32 = 0x002e_3031; // #31302e (--surface-raised)
 const WINDOW_CLASS: &str = "TyprMainWindow";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

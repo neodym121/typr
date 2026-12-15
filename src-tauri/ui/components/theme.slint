@@ -2,49 +2,49 @@
 // smooth waveform utilities matching src/style.css.
 
 export global Theme {
-    // Palette & surfaces
-    out property <color> bg: #262624;
-    out property <color> surface-sidebar: #1f1e1d;
-    out property <color> surface-canvas: #262624;
-    out property <color> surface-card: #30302e;
-    out property <color> surface-inset: #262624;
-    out property <color> surface-raised: #3d3d3a;
-    out property <color> surface-subtle: #33332f;
+    // Palette & surfaces: dark neutral charcoal, keeping the orange accent warm
+    out property <color> bg: #1b1a19;
+    out property <color> surface-sidebar: #131312;
+    out property <color> surface-canvas: #1b1a19;
+    out property <color> surface-card: #242322;
+    out property <color> surface-inset: #161615;
+    out property <color> surface-raised: #31302e;
+    out property <color> surface-subtle: #282725;
     out property <color> surface-black: #000000;
-    out property <color> backdrop: #0c0c0b99;
+    out property <color> backdrop: #07070699;
 
     // Interactive overlays
-    out property <color> hover-fill: #f8f8f60d;
-    out property <color> hover-card-fill: #f8f8f606;
-    out property <color> active-fill: #f8f8f614;
+    out property <color> hover-fill: #e6e5e20d;
+    out property <color> hover-card-fill: #e6e5e205;
+    out property <color> active-fill: #e6e5e214;
 
     // Text
-    out property <color> text-primary: #f8f8f6;
-    out property <color> text-secondary: #c2c0b6;
-    out property <color> text-muted: #9c9a92;
-    out property <color> text-faint: #7b7974;
+    out property <color> text-primary: #e6e5e2;
+    out property <color> text-secondary: #a6a5a0;
+    out property <color> text-muted: #83827e;
+    out property <color> text-faint: #64635f;
     out property <color> text-on-light: #121212;
-    out property <color> button-primary-hover: #ffffff;
+    out property <color> button-primary-hover: #f0efec;
 
     // Translucent borders & premixed opaque equivalents (avoid corner artifacts
     // in Slint's software renderer where border & background meet)
-    out property <color> border: #f8f8f614;
-    out property <color> border-strong: #f8f8f624;
-    out property <color> border-hover: #f8f8f63d;
-    out property <color> border-focus: #f8f8f666;
-    out property <color> border-canvas: #363634;
-    out property <color> border-card: #40403d;
-    out property <color> border-card-strong: #4c4c49;
-    out property <color> border-raised: #565652;
+    out property <color> border: #e6e5e214;
+    out property <color> border-strong: #e6e5e221;
+    out property <color> border-hover: #e6e5e238;
+    out property <color> border-focus: #e6e5e25c;
+    out property <color> border-canvas: #232221;
+    out property <color> border-card: #2d2c2a;
+    out property <color> border-card-strong: #383735;
+    out property <color> border-raised: #42413e;
     out property <color> border-danger: #d9775773;
 
-    // Semantic accents
+    // Semantic accents (orange stays warm and bright)
     out property <color> accent: #d97757;
     out property <color> accent-soft: #d9775729;
     out property <color> accent-subtle: #d977570f;
     out property <color> accent-border: #d9775759;
     out property <color> accent-light: #e8a88f;
-    out property <color> success: #a9c295;
+    out property <color> success: #829a70;
 }
 
 // Smooth 0 -> 1 -> 0 wave for status light breathing.

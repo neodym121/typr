@@ -292,7 +292,7 @@ mod tests {
         assert!(w >= 700 && h >= 500);
         let distinct_non_bg = rgba
             .chunks_exact(4)
-            .filter(|px| px[0] != 0x26 || px[1] != 0x26 || px[2] != 0x24)
+            .filter(|px| px[0] != 0x1b || px[1] != 0x1a || px[2] != 0x19)
             .count();
         assert!(distinct_non_bg > 1000, "expected rendered sidebar, typography, and SVG pixels");
     }
@@ -419,7 +419,7 @@ mod tests {
                 let (_, _, rgba) = win.snapshot_rgba().expect("snapshot");
                 let changed = rgba
                     .chunks_exact(4)
-                    .filter(|px| px[0] != 0x26 || px[1] != 0x26 || px[2] != 0x24)
+                    .filter(|px| px[0] != 0x1b || px[1] != 0x1a || px[2] != 0x19)
                     .count();
                 frames.push(changed);
             };

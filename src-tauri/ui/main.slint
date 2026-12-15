@@ -48,7 +48,7 @@ export component MainWindow inherits Window {
     no-frame: true;
 
     // ── App chrome & navigation state ──────────────────────
-    property <length> sidebar-w: root.width < 820px ? 184px : 220px;
+    property <length> sidebar-w: root.width < 820px ? 176px : 190px;
     property <length> content-pad-x: root.width < 820px ? 20px : 36px;
     property <length> main-w: max(320px, root.width - root.sidebar-w);
     property <length> page-w: min(720px, max(280px, root.main-w - 2 * root.content-pad-x));

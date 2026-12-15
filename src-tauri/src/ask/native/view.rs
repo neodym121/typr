@@ -142,8 +142,8 @@ enum Phase {
 
 /// Colours the formatting adds, as ARGB
 const INK: Ink = Ink {
-    strong: 0xfff8f8f6,
-    muted: 0xff9c9a92,
+    strong: 0xffe6e5e2,
+    muted: 0xff83827e,
 };
 
 struct Answer {
