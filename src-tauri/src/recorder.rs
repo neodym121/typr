@@ -3,7 +3,7 @@
 
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use crate::app::{self, AppEvent, AppHandle};
 
 use crate::audio::{self, AudioFormat, AudioRecorder, CapturedAudio, EncodedAudio};
 use crate::cleanup::cleanup_text;
@@ -35,15 +35,13 @@ pub enum RecordingState {
 }
 
 fn publish_state(app: &AppHandle, state: RecordingState) {
-    if let Err(e) = app.emit("recording-state", state) {
-        log::warn!("Failed to emit recording-state: {}", e);
-    }
+    app.emit(AppEvent::RecordingState(state));
     let indicator = match state {
         RecordingState::Ready => Indicator::Idle,
         RecordingState::Recording => Indicator::Recording,
         RecordingState::Transcribing => Indicator::Transcribing,
     };
-    overlay::set_indicator(app, indicator);
+    overlay::set_indicator(indicator);
     // An open quick ask window listens while the user asks a follow-up
     ask::recording_state(&state);
 }
@@ -51,11 +49,9 @@ fn publish_state(app: &AppHandle, state: RecordingState) {
 /// Shows a failed dictation in the main window (and in an open quick ask
 /// window) and briefly flashes the overlay.
 pub fn notify_error(app: &AppHandle, message: &str) {
-    if let Err(e) = app.emit("recording-error", message.to_string()) {
-        log::warn!("Failed to emit recording-error: {}", e);
-    }
+    app.emit(AppEvent::RecordingError(message.to_string()));
     ask::recording_error(message);
-    overlay::flash_error(app);
+    overlay::flash_error();
 }
 
 /// Why a recording runs: a dictation to paste at the cursor, or a
@@ -421,7 +417,7 @@ async fn for_assistant(settings: &Settings, text: String) -> String {
 /// transcribes it instead; the next dictation tries the cloud again.
 async fn transcribe_cloud(app: &AppHandle, settings: &Settings, samples: Vec<f32>) -> Result<String, String> {
     let format = upload_format(settings);
-    let (samples, encoded) = tauri::async_runtime::spawn_blocking(move || {
+    let (samples, encoded) = app::spawn_blocking(move || {
         let encoded = audio::encode(&samples, format);
         (samples, encoded)
     })
@@ -451,9 +447,7 @@ async fn transcribe_cloud(app: &AppHandle, settings: &Settings, samples: Vec<f32
                 engine: settings.engine.label().to_string(),
                 error,
             };
-            if let Err(e) = app.emit("transcription-fallback", notice) {
-                log::debug!("Failed to emit transcription-fallback: {}", e);
-            }
+            app.emit(AppEvent::TranscriptionFallback(notice));
             Ok(text)
         }
         Err(local_error) => Err(format!(

@@ -2,120 +2,48 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::OnceLock;
 use std::time::Duration;
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::tray::TrayIconBuilder;
 use tauri::{Emitter, Manager, State, WebviewWindowBuilder};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
+use typr_lib::app::{self, AppEvent, AppHandle as CoreApp, LastDictation};
 use typr_lib::keyboard::{self, HotkeyKeys};
 use typr_lib::local::{runtime::Paths as LocalPaths, LocalEngine, LocalStatus};
 use typr_lib::logger::{self, LogEntry};
 use typr_lib::postprocess::{self, ModelInfo};
-use typr_lib::recorder::{self, Outcome, Purpose, Recorder, RecordingState};
+use typr_lib::recorder::{self, Outcome, Purpose, RecordingState};
 use typr_lib::settings::{Engine, NoThinkMode, PostProvider, RecordingMode, Settings};
 use typr_lib::updates::{self, UpdateInfo};
-use typr_lib::{ask, audio, autostart, cleanup, escape_key, fullscreen, history, i18n, links, modifier_hotkey, mouse, overlay, paste, sounds};
+use typr_lib::{
+    ask, audio, autostart, cleanup, escape_key, fullscreen, history, hotkey_combo, i18n, links,
+    modifier_hotkey, mouse, overlay, paste, single_instance, sounds, tray,
+};
 
 /// First check a little after startup, then this often
 const UPDATE_CHECK_DELAY: Duration = Duration::from_secs(15);
 const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(12 * 60 * 60);
 
-/// The text of the last dictation and the window it was pasted into, for
-/// "Paste last dictation" in the tray. Kept in memory only.
-#[derive(Clone)]
-struct LastDictation {
-    text: String,
-    window: isize,
-}
+/// Holds the backend AppHandle for Tauri's managed state (temporary bridge until
+/// the main window moves to Slint).
+struct CoreState(CoreApp);
 
-/// What the whole app shares, managed by Tauri.
-struct AppState {
-    /// As saved in config.json; changed only through `apply_settings`
-    settings: Mutex<Settings>,
-    /// The folder of config.json
-    config_dir: PathBuf,
-    recorder: Recorder,
-    /// Whether the push-to-talk hotkey is physically held down right now
-    ptt_held: AtomicBool,
-    /// Global hotkey listening; switched off from the tray (e.g. while gaming)
-    hotkey_enabled: AtomicBool,
-    /// The window records a new hotkey: Typr's own don't catch the keys
-    hotkeys_paused: AtomicBool,
-    last_dictation: Mutex<Option<LastDictation>>,
-    /// A newer release found on GitHub
-    update: Mutex<Option<UpdateInfo>>,
-}
+/// Native tray handle kept in Tauri state until exit.
+struct TrayState(tray::TrayHandle);
 
-impl AppState {
-    fn new(settings: Settings, config_dir: PathBuf) -> Self {
-        AppState {
-            settings: Mutex::new(settings),
-            config_dir,
-            recorder: Recorder::default(),
-            ptt_held: AtomicBool::new(false),
-            hotkey_enabled: AtomicBool::new(true),
-            hotkeys_paused: AtomicBool::new(false),
-            last_dictation: Mutex::new(None),
-            update: Mutex::new(None),
-        }
-    }
-
-    /// A copy of the settings as they are now, to use without holding the lock
-    fn settings(&self) -> Settings {
-        self.settings.lock().unwrap().clone()
-    }
-}
-
-/// Tray menu items whose text or state changes while Typr runs
-struct TrayMenu {
-    menu: Menu<tauri::Wry>,
-    open: MenuItem<tauri::Wry>,
-    paste_last: MenuItem<tauri::Wry>,
-    engine: Submenu<tauri::Wry>,
-    engines: Vec<(Engine, CheckMenuItem<tauri::Wry>)>,
-    hotkey: CheckMenuItem<tauri::Wry>,
-    exit: MenuItem<tauri::Wry>,
-    /// Added at the top of the menu once a newer release is found
-    update: MenuItem<tauri::Wry>,
-    update_shown: AtomicBool,
-}
+/// Lets the early single-instance hook focus the Tauri window once setup runs.
+static TAURI_APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 
 /// Set while the main window is being re-created, so two quick tray clicks
 /// don't try to build it twice
 static OPENING_MAIN_WINDOW: AtomicBool = AtomicBool::new(false);
 
-fn update_tray_menu(app: &tauri::AppHandle) {
-    let state = app.state::<AppState>();
-    let (language, engine) = {
-        let settings = state.settings.lock().unwrap();
-        (i18n::resolve(&settings.language), settings.engine)
-    };
-    let enabled = state.hotkey_enabled.load(Ordering::SeqCst);
-    let has_last = state.last_dictation.lock().unwrap().is_some();
-    let update = state.update.lock().unwrap().clone();
-    let Some(tray) = app.try_state::<TrayMenu>() else {
-        return;
-    };
-    let _ = tray.open.set_text(i18n::tray_open(language));
-    let _ = tray.paste_last.set_text(i18n::tray_paste_last(language));
-    let _ = tray.paste_last.set_enabled(has_last);
-    let _ = tray.engine.set_text(i18n::tray_engine(language));
-    for (item_engine, item) in &tray.engines {
-        let _ = item.set_text(i18n::engine_label(language, *item_engine));
-        let _ = item.set_checked(*item_engine == engine);
-    }
-    let _ = tray.hotkey.set_text(i18n::tray_hotkey(language, enabled));
-    let _ = tray.hotkey.set_checked(enabled);
-    let _ = tray.exit.set_text(i18n::tray_exit(language));
-    if let Some(update) = update {
-        let _ = tray.update.set_text(i18n::tray_update(language, &update.version));
-        if !tray.update_shown.swap(true, Ordering::SeqCst) {
-            if let Err(e) = tray.menu.insert(&tray.update, 0) {
-                log::debug!("Failed to add the update item to the tray menu: {}", e);
-            }
-        }
+fn core_app(app: &tauri::AppHandle) -> &CoreApp {
+    &app.state::<CoreState>().inner().0
+}
+
+fn refresh_tray(app: &tauri::AppHandle) {
+    if let Some(tray_state) = app.try_state::<TrayState>() {
+        tray_state.0.refresh(core_app(app));
     }
 }
 
@@ -208,44 +136,41 @@ fn show_main_window(app: &tauri::AppHandle) {
 
 /// Turns global hotkey listening on or off (tray menu).
 fn set_hotkey_enabled(app: &tauri::AppHandle, enabled: bool) {
-    let state = app.state::<AppState>();
-    state.hotkey_enabled.store(enabled, Ordering::SeqCst);
+    let core = core_app(app);
+    core.set_hotkey_enabled_flag(enabled);
 
     if enabled {
-        if let Err(e) = register_hotkeys(app, &state.settings()) {
+        if let Err(e) = register_hotkeys(app, &core.settings()) {
             log::error!("Failed to turn the hotkeys back on: {}", e);
         } else {
             log::info!("Hotkeys turned on from the tray");
         }
     } else {
-        unregister_hotkeys(app);
-        state.ptt_held.store(false, Ordering::SeqCst);
+        unregister_hotkeys();
+        core.set_ptt_held(false);
         // Never paste into whatever is focused now (e.g. a game)
         cancel_recording(app);
         log::info!("Hotkey turned off from the tray, shortcuts are ignored until it is back on");
     }
 
     sync_overlay(app);
-    update_tray_menu(app);
-    if let Err(e) = app.emit("hotkey-enabled", enabled) {
-        log::debug!("Failed to emit hotkey-enabled: {}", e);
-    }
+    refresh_tray(app);
+    core.emit(AppEvent::HotkeyEnabled(enabled));
 }
 
 /// The recording indicator may appear only while it is switched on in General
 /// and the hotkey is on (nothing pops up over games while it's off in the tray).
 fn sync_overlay(app: &tauri::AppHandle) {
-    let state = app.state::<AppState>();
-    let allowed = state.hotkey_enabled.load(Ordering::SeqCst)
-        && state.settings.lock().unwrap().show_indicator;
-    overlay::set_enabled(app, allowed);
+    let core = core_app(app);
+    let allowed = core.is_hotkey_enabled() && core.settings().show_indicator;
+    overlay::set_enabled(allowed);
 }
 
 /// Applies settings saved from anywhere (the window or the tray): saves
 /// them, logs what changed and updates everything that depends on them.
 fn apply_settings(app: &tauri::AppHandle, settings: Settings) -> Result<(), String> {
-    let state = app.state::<AppState>();
-    let old = state.settings();
+    let core = core_app(app);
+    let old = core.settings();
     // While the hotkeys are off (tray), the new ones are registered when they're turned back on
     let hotkeys_changed = settings.hotkey != old.hotkey
         || settings.ask_hotkey != old.ask_hotkey
@@ -254,14 +179,14 @@ fn apply_settings(app: &tauri::AppHandle, settings: Settings) -> Result<(), Stri
         || settings.quick_ask.enabled != old.quick_ask.enabled
         || settings.select_edit_hotkey != old.select_edit_hotkey
         || settings.select_edit.enabled != old.select_edit.enabled;
-    if hotkeys_changed && state.hotkey_enabled.load(Ordering::SeqCst) {
+    if hotkeys_changed && core.is_hotkey_enabled() {
         if let Err(e) = register_hotkeys(app, &settings) {
             log::error!("Failed to register the new hotkeys: {}", e);
             let _ = register_hotkeys(app, &old);
             return Err(e);
         }
     }
-    if let Err(e) = settings.save(&state.config_dir) {
+    if let Err(e) = settings.save(core.config_dir()) {
         log::error!("Failed to save settings: {}", e);
         return Err(e);
     }
@@ -270,7 +195,7 @@ fn apply_settings(app: &tauri::AppHandle, settings: Settings) -> Result<(), Stri
         logger::set_enabled(settings.developer_mode);
         if settings.developer_mode {
             log::info!("Developer mode enabled, logging started");
-            log_environment(&state.config_dir, &settings);
+            log_environment(core.config_dir(), &settings);
         }
     }
 
@@ -289,29 +214,29 @@ fn apply_settings(app: &tauri::AppHandle, settings: Settings) -> Result<(), Stri
     let updates_turned_on = settings.check_updates && !old.check_updates;
     // History drops what is over the new limit
     if settings.history_limit() != old.history_limit() {
-        history::set_limit(app, settings.history_limit());
+        history::set_limit(core, settings.history_limit());
     }
-    app.state::<LocalEngine>().settings_changed(&old, &settings);
+    core.local_engine().settings_changed(&old, &settings);
     sounds::set_enabled(settings.sounds);
-    *state.settings.lock().unwrap() = settings;
+    core.set_settings(settings);
     if indicator_changed {
         sync_overlay(app);
     }
     if let Some(position) = new_position {
-        overlay::set_position(app, position);
+        overlay::set_position(position);
     }
     if tray_changed {
-        update_tray_menu(app);
+        refresh_tray(app);
     }
     if save_chat_changed {
         ask::save_chat_changed(save_chat);
     }
     if close_ask_window {
-        ask::close(app);
+        ask::close(core);
     }
     if updates_turned_on {
         let app = app.clone();
-        tauri::async_runtime::spawn(async move {
+        app::spawn(async move {
             let _ = run_update_check(&app).await;
         });
     }
@@ -320,7 +245,8 @@ fn apply_settings(app: &tauri::AppHandle, settings: Settings) -> Result<(), Stri
 
 /// Engine chosen in the tray menu. The window follows through `engine-changed`.
 fn set_engine_from_tray(app: &tauri::AppHandle, engine: Engine) {
-    let mut settings = app.state::<AppState>().settings();
+    let core = core_app(app);
+    let mut settings = core.settings();
     if settings.engine != engine {
         log::info!("Engine switched to {} from the tray", engine.label());
         settings.engine = engine;
@@ -328,23 +254,20 @@ fn set_engine_from_tray(app: &tauri::AppHandle, engine: Engine) {
             log::error!("Failed to switch the engine: {}", e);
         }
     }
-    // The clicked item toggled itself; put every check mark right again
-    update_tray_menu(app);
-    let current = app.state::<AppState>().settings.lock().unwrap().engine;
-    if let Err(e) = app.emit("engine-changed", current) {
-        log::debug!("Failed to emit engine-changed: {}", e);
-    }
+    refresh_tray(app);
+    let current = core.settings().engine;
+    core.emit(AppEvent::EngineChanged(current));
 }
 
 /// Pastes the last dictation again, into the window it went to. If that
 /// window is gone, the text is put on the clipboard instead.
 fn paste_last_dictation(app: &tauri::AppHandle) {
-    let state = app.state::<AppState>();
-    if state.recorder.state() != RecordingState::Ready {
+    let core = core_app(app);
+    if core.recorder().state() != RecordingState::Ready {
         log::info!("Paste last dictation ignored: a dictation is running");
         return;
     }
-    let Some(last) = state.last_dictation.lock().unwrap().clone() else {
+    let Some(last) = core.last_dictation() else {
         return;
     };
     // Off the event loop: the paste waits for the window and the clipboard
@@ -367,14 +290,13 @@ fn paste_last_dictation(app: &tauri::AppHandle) {
 
 /// Looks for a newer release, remembers it and tells the window and the tray.
 async fn run_update_check(app: &tauri::AppHandle) -> Result<Option<UpdateInfo>, String> {
+    let core = core_app(app);
     let result = updates::check().await;
     match &result {
         Ok(update) => {
-            *app.state::<AppState>().update.lock().unwrap() = update.clone();
-            if let Err(e) = app.emit("update-available", update.clone()) {
-                log::debug!("Failed to emit update-available: {}", e);
-            }
-            update_tray_menu(app);
+            core.set_update_info(update.clone());
+            core.emit(AppEvent::UpdateAvailable(update.clone()));
+            refresh_tray(app);
         }
         Err(e) => log::warn!("{}", e),
     }
@@ -383,10 +305,10 @@ async fn run_update_check(app: &tauri::AppHandle) -> Result<Option<UpdateInfo>, 
 
 fn start_update_checks(app: &tauri::AppHandle) {
     let app = app.clone();
-    tauri::async_runtime::spawn(async move {
+    app::spawn(async move {
         tokio::time::sleep(UPDATE_CHECK_DELAY).await;
         loop {
-            let enabled = app.state::<AppState>().settings.lock().unwrap().check_updates;
+            let enabled = core_app(&app).settings().check_updates;
             if enabled {
                 let _ = run_update_check(&app).await;
             }
@@ -398,8 +320,8 @@ fn start_update_checks(app: &tauri::AppHandle) {
 // ── Commands of the main window ─────────────────────
 
 #[tauri::command]
-fn get_settings(state: State<AppState>) -> Settings {
-    state.settings()
+fn get_settings(state: State<CoreState>) -> Settings {
+    state.0.settings()
 }
 
 /// Every control in the window saves the whole settings object.
@@ -417,31 +339,31 @@ fn list_microphones() -> Vec<audio::MicDevice> {
 }
 
 #[tauri::command]
-fn get_recording_state(state: State<AppState>) -> RecordingState {
-    state.recorder.state()
+fn get_recording_state(state: State<CoreState>) -> RecordingState {
+    state.0.recorder().state()
 }
 
 /// The window's own start/stop, the same as a press of the toggle hotkey.
 #[tauri::command]
-async fn toggle_recording(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<String, String> {
-    toggle(&app, &state, Purpose::Dictation).await
+async fn toggle_recording(app: tauri::AppHandle, state: State<'_, CoreState>) -> Result<String, String> {
+    toggle(&app, &state.0, Purpose::Dictation).await
 }
 
 #[tauri::command]
-fn get_hotkey_enabled(state: State<AppState>) -> bool {
-    state.hotkey_enabled.load(Ordering::SeqCst)
+fn get_hotkey_enabled(state: State<CoreState>) -> bool {
+    state.0.is_hotkey_enabled()
 }
 
 /// While the window records a new hotkey, Typr's own hotkeys let the keys
 /// and buttons through: a registered combination would never reach the page,
 /// which would then see only its modifiers.
 #[tauri::command]
-fn pause_hotkeys(app: tauri::AppHandle, state: State<AppState>, paused: bool) {
-    if state.hotkeys_paused.swap(paused, Ordering::SeqCst) == paused {
+fn pause_hotkeys(app: tauri::AppHandle, state: State<CoreState>, paused: bool) {
+    if state.0.swap_hotkeys_paused(paused) == paused {
         return;
     }
     if paused {
-        unregister_hotkeys(&app);
+        unregister_hotkeys();
         log::debug!("Hotkeys paused while a new one is recorded");
     } else {
         resume_hotkeys(&app);
@@ -450,11 +372,11 @@ fn pause_hotkeys(app: tauri::AppHandle, state: State<AppState>, paused: bool) {
 
 /// Listens to the hotkeys again after a pause, unless they are off in the tray.
 fn resume_hotkeys(app: &tauri::AppHandle) {
-    let state = app.state::<AppState>();
-    if !state.hotkey_enabled.load(Ordering::SeqCst) {
+    let core = core_app(app);
+    if !core.is_hotkey_enabled() {
         return;
     }
-    if let Err(e) = register_hotkeys(app, &state.settings()) {
+    if let Err(e) = register_hotkeys(app, &core.settings()) {
         log::error!("Failed to listen to the hotkeys again: {}", e);
     }
 }
@@ -471,7 +393,7 @@ fn get_system_language() -> String {
 /// it the saved one is used.
 #[tauri::command]
 async fn list_postprocess_models(
-    state: State<'_, AppState>,
+    state: State<'_, CoreState>,
     provider: String,
     api_key: Option<String>,
 ) -> Result<Vec<ModelInfo>, String> {
@@ -479,7 +401,7 @@ async fn list_postprocess_models(
         .ok_or_else(|| format!("Unknown post-processing provider: {}", provider))?;
     let api_key = api_key
         .filter(|key| !key.trim().is_empty())
-        .unwrap_or_else(|| state.settings.lock().unwrap().api_keys.model(provider).to_string());
+        .unwrap_or_else(|| state.0.settings().api_keys.model(provider).to_string());
     postprocess::list_models(provider, &api_key)
         .await
         .map_err(|e| {
@@ -492,7 +414,7 @@ async fn list_postprocess_models(
 /// sub-provider passed from the Quick Ask or Post-processing section.
 #[tauri::command]
 async fn test_no_think(
-    state: State<'_, AppState>,
+    state: State<'_, CoreState>,
     provider: String,
     model: String,
     sub_provider: Option<String>,
@@ -505,7 +427,7 @@ async fn test_no_think(
         .ok_or_else(|| format!("Unknown NoThink parameter: {}", mode))?;
     let api_key = api_key
         .filter(|key| !key.trim().is_empty())
-        .unwrap_or_else(|| state.settings.lock().unwrap().api_keys.model(provider).to_string());
+        .unwrap_or_else(|| state.0.settings().api_keys.model(provider).to_string());
     let messages = [ask::stream::ChatMessage {
         role: ask::stream::Role::User,
         content: "What is 237 × 481? Reply with only the number.".to_string(),
@@ -552,8 +474,8 @@ fn set_autostart(enabled: bool) -> Result<(), String> {
 
 /// The newer release found by the last check, if any
 #[tauri::command]
-fn get_update(state: State<AppState>) -> Option<UpdateInfo> {
-    state.update.lock().unwrap().clone()
+fn get_update(state: State<CoreState>) -> Option<UpdateInfo> {
+    state.0.update_info()
 }
 
 #[tauri::command]
@@ -575,8 +497,8 @@ fn get_history() -> Vec<history::Entry> {
 }
 
 #[tauri::command]
-fn delete_history_entry(app: tauri::AppHandle, id: u64) -> Vec<history::Entry> {
-    let entries = history::delete(&app, id);
+fn delete_history_entry(state: State<CoreState>, id: u64) -> Vec<history::Entry> {
+    let entries = history::delete(&state.0, id);
     log::info!("History entry {} deleted, {} left", id, entries.len());
     entries
 }
@@ -595,11 +517,10 @@ fn get_history_audio(id: u64) -> Result<Option<String>, String> {
 /// the style and provider chosen in Post-processing.
 #[tauri::command]
 async fn postprocess_history_entry(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
+    state: State<'_, CoreState>,
     id: u64,
 ) -> Result<Vec<history::Entry>, String> {
-    let settings = state.settings();
+    let settings = state.0.settings();
     let Some(entry) = history::entries().into_iter().find(|entry| entry.id == id) else {
         return Err("This History entry is gone".to_string());
     };
@@ -608,7 +529,7 @@ async fn postprocess_history_entry(
         log::warn!("Post-processing a History entry failed: {}", e);
         e
     })?;
-    history::set_processed(&app, id, processed).ok_or_else(|| "This History entry is gone".to_string())
+    history::set_processed(&state.0, id, processed).ok_or_else(|| "This History entry is gone".to_string())
 }
 
 /// Opens the folder of the History recordings in Explorer, creating it if it
@@ -635,21 +556,20 @@ async fn open_history_folder() -> Result<(), String> {
 /// that with `converted_to_wav`; the entry keeps the original file name.
 #[tauri::command]
 async fn transcribe_history_file(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
+    state: State<'_, CoreState>,
     name: String,
     data: String,
     converted_to_wav: Option<bool>,
 ) -> Result<Vec<history::Entry>, String> {
     use base64::Engine as _;
-    let settings = state.settings();
+    let settings = state.0.settings();
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data.as_bytes())
         .map_err(|e| format!("The file couldn't be read: {}", e))?;
     log::info!("Uploaded file '{}' ({} KB) for transcription", name, bytes.len() / 1024);
     let upload_name = if converted_to_wav == Some(true) { "audio.wav" } else { name.as_str() };
     let format = audio::format_for_file(upload_name);
-    let (text, duration) = recorder::transcribe_file(&app, &settings, upload_name, &bytes)
+    let (text, duration) = recorder::transcribe_file(&state.0, &settings, upload_name, &bytes)
         .await
         .map_err(|e| {
             log::warn!("Uploaded file '{}' couldn't be transcribed: {}", name, e);
@@ -664,38 +584,38 @@ async fn transcribe_history_file(
         extension: format.map_or_else(|| "wav".to_string(), |format| format.extension().to_string()),
     };
     let entry = history::Entry::uploaded(name, duration, text, history::model_label(&settings));
-    Ok(history::add(&app, entry, Some(audio), settings.history_limit()))
+    Ok(history::add(&state.0, entry, Some(audio), settings.history_limit()))
 }
 
 // ── Local recognition ───────────────────────────────
 
 #[tauri::command]
-async fn local_status(engine: State<'_, LocalEngine>) -> Result<LocalStatus, String> {
-    Ok(engine.status())
+async fn local_status(state: State<'_, CoreState>) -> Result<LocalStatus, String> {
+    Ok(state.0.local_engine().status())
 }
 
 #[tauri::command]
-async fn local_download_model(engine: State<'_, LocalEngine>, id: String) -> Result<(), String> {
-    engine.download_model(&id)
+async fn local_download_model(state: State<'_, CoreState>, id: String) -> Result<(), String> {
+    state.0.local_engine().download_model(&id)
 }
 
 #[tauri::command]
-async fn local_download_runtime(engine: State<'_, LocalEngine>) -> Result<(), String> {
-    engine.download_runtime()
+async fn local_download_runtime(state: State<'_, CoreState>) -> Result<(), String> {
+    state.0.local_engine().download_runtime()
 }
 
 /// `key` is "model:<id>" or "runtime"
 #[tauri::command]
-async fn local_cancel_download(engine: State<'_, LocalEngine>, key: String) -> Result<(), String> {
-    engine.cancel_download(&key);
+async fn local_cancel_download(state: State<'_, CoreState>, key: String) -> Result<(), String> {
+    state.0.local_engine().cancel_download(&key);
     Ok(())
 }
 
 #[tauri::command]
-async fn local_delete_model(engine: State<'_, LocalEngine>, id: String) -> Result<(), String> {
+async fn local_delete_model(state: State<'_, CoreState>, id: String) -> Result<(), String> {
     // Waits for a running dictation to release the model
-    let engine = engine.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || engine.delete_model(&id))
+    let engine = state.0.local_engine().clone();
+    app::spawn_blocking(move || engine.delete_model(&id))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -715,17 +635,17 @@ fn frontend_log(level: String, message: String) {
     logger::record(logger::parse_level(&level), "ui", message);
 }
 
-fn begin_recording(app: &tauri::AppHandle, state: &AppState, purpose: Purpose) -> Result<(), String> {
-    let settings = state.settings();
-    if let Err(e) = state.recorder.start(app, &settings.microphone, purpose) {
+fn begin_recording(app: &tauri::AppHandle, core: &CoreApp, purpose: Purpose) -> Result<(), String> {
+    let settings = core.settings();
+    if let Err(e) = core.recorder().start(core, &settings.microphone, purpose) {
         log::error!("Failed to start recording: {}", e);
-        recorder::notify_error(app, &e);
+        recorder::notify_error(core, &e);
         return Err(e);
     }
     // While the user speaks: the local model loads, or the connections to
     // the cloud open
     if settings.engine == Engine::Local {
-        app.state::<LocalEngine>()
+        core.local_engine()
             .preload(&settings.local_model, &settings.local_backend);
     }
     recorder::warm_up_connections(&settings);
@@ -739,27 +659,27 @@ fn begin_recording(app: &tauri::AppHandle, state: &AppState, purpose: Purpose) -
     let handle = app.clone();
     if let Err(e) = escape_key::start(move || cancel_recording(&handle)) {
         log::warn!("Escape won't cancel the recording: {}", e);
-    } else if state.recorder.state() != RecordingState::Recording {
+    } else if core.recorder().state() != RecordingState::Recording {
         // The recording ended while the hook was installing
         escape_key::stop();
     }
     Ok(())
 }
 
-async fn finish_recording(app: &tauri::AppHandle, state: &AppState) -> Result<String, String> {
+async fn finish_recording(app: &tauri::AppHandle, core: &CoreApp) -> Result<String, String> {
     // The recording is over: Escape is its usual self again, and it must not
     // swallow keys while the text is transcribed
     escape_key::stop();
-    let settings = state.settings();
-    match state.recorder.stop_and_transcribe(app, &settings).await? {
+    let settings = core.settings();
+    match core.recorder().stop_and_transcribe(core, &settings).await? {
         Outcome::Pasted(text) => {
             if !text.is_empty() {
                 // Right after the paste the target window is still in front
-                *state.last_dictation.lock().unwrap() = Some(LastDictation {
+                core.set_last_dictation(Some(LastDictation {
                     text: text.clone(),
                     window: paste::foreground_window(),
-                });
-                update_tray_menu(app);
+                }));
+                refresh_tray(app);
             }
             Ok(text)
         }
@@ -769,10 +689,10 @@ async fn finish_recording(app: &tauri::AppHandle, state: &AppState) -> Result<St
 
 /// Toggle mode (and the window's button): a press starts a recording, the
 /// next one stops it. Answers "recording" or what was pasted.
-async fn toggle(app: &tauri::AppHandle, state: &AppState, purpose: Purpose) -> Result<String, String> {
-    match state.recorder.state() {
-        RecordingState::Ready => begin_recording(app, state, purpose).map(|()| "recording".to_string()),
-        RecordingState::Recording => finish_recording(app, state).await,
+async fn toggle(app: &tauri::AppHandle, core: &CoreApp, purpose: Purpose) -> Result<String, String> {
+    match core.recorder().state() {
+        RecordingState::Ready => begin_recording(app, core, purpose).map(|()| "recording".to_string()),
+        RecordingState::Recording => finish_recording(app, core).await,
         RecordingState::Transcribing => {
             log::warn!("Hotkey ignored: still transcribing the previous recording");
             Err("Currently transcribing, please wait".to_string())
@@ -780,38 +700,38 @@ async fn toggle(app: &tauri::AppHandle, state: &AppState, purpose: Purpose) -> R
     }
 }
 
-async fn push_to_talk_pressed(app: &tauri::AppHandle, state: &AppState, purpose: Purpose) {
-    let current = state.recorder.state();
+async fn push_to_talk_pressed(app: &tauri::AppHandle, core: &CoreApp, purpose: Purpose) {
+    let current = core.recorder().state();
     if current != RecordingState::Ready {
         log::debug!("Push-to-talk press ignored, recorder is {:?}", current);
         return;
     }
-    if begin_recording(app, state, purpose).is_err() {
+    if begin_recording(app, core, purpose).is_err() {
         return;
     }
     // The key may have been released while the microphone was opening;
     // the release handler then saw no recording, so stop it here.
-    if !state.ptt_held.load(Ordering::SeqCst) {
+    if !core.is_ptt_held() {
         log::debug!("Push-to-talk key was released while the microphone was opening");
-        if let Err(e) = finish_recording(app, state).await {
+        if let Err(e) = finish_recording(app, core).await {
             log::debug!("Push-to-talk stop: {}", e);
         }
     }
 }
 
-async fn push_to_talk_released(app: &tauri::AppHandle, state: &AppState) {
-    if state.recorder.state() != RecordingState::Recording {
+async fn push_to_talk_released(app: &tauri::AppHandle, core: &CoreApp) {
+    if core.recorder().state() != RecordingState::Recording {
         return;
     }
-    if let Err(e) = finish_recording(app, state).await {
+    if let Err(e) = finish_recording(app, core).await {
         log::debug!("Push-to-talk stop: {}", e);
     }
 }
 
 /// Whether a fullscreen window should swallow the hotkeys now: the user
 /// asked for that (Basics → Fullscreen apps) and some window covers a screen.
-fn fullscreen_blocks(app: &tauri::AppHandle) -> bool {
-    if !app.state::<AppState>().settings.lock().unwrap().ignore_fullscreen {
+fn fullscreen_blocks(core: &CoreApp) -> bool {
+    if !core.settings().ignore_fullscreen {
         return false;
     }
     fullscreen::any_window_fullscreen()
@@ -821,8 +741,8 @@ fn fullscreen_blocks(app: &tauri::AppHandle) -> bool {
 /// dictation and Select&Edit hotkeys share the recorder; `purpose` says
 /// what the recording is for.
 fn on_hotkey(app: &tauri::AppHandle, pressed: bool, hotkey_keys: &HotkeyKeys, name: &str, purpose: Purpose) {
-    let state = app.state::<AppState>();
-    let mode = state.settings.lock().unwrap().recording_mode;
+    let core = core_app(app);
+    let mode = core.settings().recording_mode;
     let push_to_talk = mode == RecordingMode::PushToTalk;
     let handle = app.clone();
 
@@ -831,26 +751,26 @@ fn on_hotkey(app: &tauri::AppHandle, pressed: bool, hotkey_keys: &HotkeyKeys, na
         // A dictation starts only when nothing but the hotkey is held,
         // so pressing it by accident along with other keys (e.g. W
         // while gaming) does nothing. Stopping is never blocked.
-        if state.recorder.state() == RecordingState::Ready {
+        if core.recorder().state() == RecordingState::Ready {
             let extra = hotkey_keys.extra_keys_held();
             if !extra.is_empty() {
                 log::info!("Hotkey ignored: other keys are held too ({})", extra.join(", "));
                 return;
             }
-            if fullscreen_blocks(app) {
+            if fullscreen_blocks(core) {
                 log::info!("Hotkey ignored: a window is fullscreen");
                 return;
             }
         }
         if push_to_talk {
-            state.ptt_held.store(true, Ordering::SeqCst);
+            core.set_ptt_held(true);
         }
-        tauri::async_runtime::spawn(async move {
-            let state = handle.state::<AppState>();
+        app::spawn(async move {
+            let core = core_app(&handle);
             if push_to_talk {
-                push_to_talk_pressed(&handle, &state, purpose).await;
+                push_to_talk_pressed(&handle, core, purpose).await;
             } else {
-                match toggle(&handle, &state, purpose).await {
+                match toggle(&handle, core, purpose).await {
                     Ok(result) => log::debug!("Toggle result: {}", result),
                     Err(e) => log::debug!("Toggle: {}", e),
                 }
@@ -859,9 +779,9 @@ fn on_hotkey(app: &tauri::AppHandle, pressed: bool, hotkey_keys: &HotkeyKeys, na
     } else {
         log::debug!("Hotkey released: {} (mode: {})", name, mode);
         if push_to_talk {
-            state.ptt_held.store(false, Ordering::SeqCst);
-            tauri::async_runtime::spawn(async move {
-                push_to_talk_released(&handle, &handle.state::<AppState>()).await;
+            core.set_ptt_held(false);
+            app::spawn(async move {
+                push_to_talk_released(&handle, core_app(&handle)).await;
             });
         }
     }
@@ -878,28 +798,27 @@ fn on_ask_hotkey(app: &tauri::AppHandle, keys: Option<&HotkeyKeys>, name: &str) 
             return;
         }
     }
+    let core = core_app(app);
     // A fullscreen app swallows the hotkey that would open the window; one
     // already open still closes
-    if !ask::is_open() && fullscreen_blocks(app) {
+    if !ask::is_open() && fullscreen_blocks(core) {
         log::info!("Quick ask hotkey ignored: a window is fullscreen");
         return;
     }
-    let settings = app.state::<AppState>().settings();
+    let settings = core.settings();
     if !settings.quick_ask.enabled {
         return;
     }
     log::debug!("Quick ask hotkey pressed: {}", name);
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        ask::toggle(&app, &settings).await;
+    let core = core.clone();
+    app::spawn(async move {
+        ask::toggle(&core, &settings).await;
     });
 }
 
 /// Stops listening to the hotkeys: keys, modifiers and mouse buttons alike.
-fn unregister_hotkeys(app: &tauri::AppHandle) {
-    if let Err(e) = app.global_shortcut().unregister_all() {
-        log::warn!("Failed to unregister shortcuts: {}", e);
-    }
+fn unregister_hotkeys() {
+    hotkey_combo::unregister_all();
     mouse::stop_all();
     modifier_hotkey::stop_all();
 }
@@ -910,16 +829,16 @@ fn cancel_recording(app: &tauri::AppHandle) {
     // A recording being cancelled no longer needs Escape (and the hook is
     // not there when it was cancelled for some other reason)
     escape_key::stop();
-    let state = app.state::<AppState>();
-    if state.recorder.cancel(app) {
+    let core = core_app(app);
+    if core.recorder().cancel(core) {
         ask::recording_cancelled();
-        typr_lib::transcribe_local::dictation_ended(app, &state.settings());
+        typr_lib::transcribe_local::dictation_ended(core, &core.settings());
     }
 }
 
 /// Listens to the dictation hotkey and, with quick ask on, to its own one.
 fn register_hotkeys(app: &tauri::AppHandle, settings: &Settings) -> Result<(), String> {
-    unregister_hotkeys(app);
+    unregister_hotkeys();
     let dictation = register_dictation_hotkey(app, &settings.hotkey, settings.recording_mode);
     let ask = if settings.quick_ask.enabled {
         register_ask_hotkey(app, &settings.ask_hotkey, &settings.hotkey)
@@ -968,7 +887,7 @@ fn register_dictation_hotkey(
                     log::debug!("Hotkey cancelled: {}", name);
                     // A recording that is still opening is stopped by its
                     // press handler once it sees the key is not held
-                    handle.state::<AppState>().ptt_held.store(false, Ordering::SeqCst);
+                    handle.state::<CoreState>().0.set_ptt_held(false);
                     cancel_recording(&handle)
                 }
                 _ => {}
@@ -991,12 +910,11 @@ fn register_dictation_hotkey(
 
     log::info!("Registering global shortcut: {}", normalized);
     let handle = app.clone();
-    app.global_shortcut()
-        .on_shortcut(normalized.as_str(), move |_app, shortcut, event| {
-            let name = format!("{:?}", shortcut);
-            on_hotkey(&handle, event.state == ShortcutState::Pressed, &hotkey_keys, &name, Purpose::Dictation);
-        })
-        .map_err(|e| format!("Failed to register shortcut '{}': {}", normalized, e))?;
+    let name = normalized.clone();
+    hotkey_combo::register(hotkey_combo::Slot::Dictation, &normalized, move |pressed| {
+        on_hotkey(&handle, pressed, &hotkey_keys, &name, Purpose::Dictation);
+    })
+    .map_err(|e| format!("Failed to register shortcut '{}': {}", normalized, e))?;
 
     log::info!("Global shortcut registered: {}", normalized);
     Ok(())
@@ -1030,12 +948,11 @@ fn register_select_edit_hotkey(app: &tauri::AppHandle, hotkey_str: &str, dictati
 
     log::info!("Registering the Select&Edit shortcut: {}", normalized);
     let handle = app.clone();
-    app.global_shortcut()
-        .on_shortcut(normalized.as_str(), move |_app, shortcut, event| {
-            let name = format!("{:?}", shortcut);
-            on_hotkey(&handle, event.state == ShortcutState::Pressed, &hotkey_keys, &name, Purpose::SelectEdit);
-        })
-        .map_err(|e| format!("Failed to register the Select&Edit shortcut '{}': {}", normalized, e))?;
+    let name = normalized.clone();
+    hotkey_combo::register(hotkey_combo::Slot::SelectEdit, &normalized, move |pressed| {
+        on_hotkey(&handle, pressed, &hotkey_keys, &name, Purpose::SelectEdit);
+    })
+    .map_err(|e| format!("Failed to register the Select&Edit shortcut '{}': {}", normalized, e))?;
 
     log::info!("Select&Edit shortcut registered: {}", normalized);
     Ok(())
@@ -1082,121 +999,47 @@ fn register_ask_hotkey(app: &tauri::AppHandle, hotkey_str: &str, dictation: &str
     }
 
     let handle = app.clone();
-    app.global_shortcut()
-        .on_shortcut(normalized.as_str(), move |_app, shortcut, event| {
-            if event.state == ShortcutState::Pressed {
-                on_ask_hotkey(&handle, Some(&keys), &format!("{:?}", shortcut));
-            }
-        })
-        .map_err(|e| format!("Failed to register the quick ask shortcut '{}': {}", normalized, e))?;
+    let name = normalized.clone();
+    hotkey_combo::register(hotkey_combo::Slot::Ask, &normalized, move |pressed| {
+        if pressed {
+            on_ask_hotkey(&handle, Some(&keys), &name);
+        }
+    })
+    .map_err(|e| format!("Failed to register the quick ask shortcut '{}': {}", normalized, e))?;
     log::info!("Quick ask hotkey registered: {}", normalized);
     Ok(())
 }
 
-/// The tray icon and its menu, in the interface language.
-fn build_tray(app: &tauri::App, settings: &Settings) -> tauri::Result<()> {
-    let language = i18n::resolve(&settings.language);
-    let open = MenuItem::with_id(app, "open", i18n::tray_open(language), true, None::<&str>)?;
-    let paste_last = MenuItem::with_id(app, "paste-last", i18n::tray_paste_last(language), false, None::<&str>)?;
-    let engines = Engine::ALL
-        .iter()
-        .map(|&engine| {
-            CheckMenuItem::with_id(
-                app,
-                format!("engine:{}", engine.id()),
-                i18n::engine_label(language, engine),
-                true,
-                engine == settings.engine,
-                None::<&str>,
-            )
-            .map(|item| (engine, item))
-        })
-        .collect::<tauri::Result<Vec<_>>>()?;
-    let engine_items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
-        engines.iter().map(|(_, item)| item as &dyn tauri::menu::IsMenuItem<tauri::Wry>).collect();
-    let engine = Submenu::with_items(app, i18n::tray_engine(language), true, &engine_items)?;
-    let hotkey = CheckMenuItem::with_id(
-        app,
-        "toggle-hotkey",
-        i18n::tray_hotkey(language, true),
-        true,
-        true,
-        None::<&str>,
-    )?;
-    let exit = MenuItem::with_id(app, "exit", i18n::tray_exit(language), true, None::<&str>)?;
-    let update = MenuItem::with_id(app, "update", "", true, None::<&str>)?;
-    let menu = Menu::with_items(
-        app,
-        &[
-            &open,
-            &paste_last,
-            &engine,
-            &PredefinedMenuItem::separator(app)?,
-            &hotkey,
-            &PredefinedMenuItem::separator(app)?,
-            &exit,
-        ],
-    )?;
-
-    // The app's icon; the 32 px file should a build come without one
-    let icon = app.default_window_icon().cloned().unwrap_or_else(|| {
-        tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png")).expect("tray icon")
-    });
-
-    TrayIconBuilder::new()
-        .icon(icon)
-        .tooltip("Typr")
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_tray_icon_event(|tray, event| {
-            if let tauri::tray::TrayIconEvent::Click { button, .. } = event {
-                if button == tauri::tray::MouseButton::Left {
-                    log::debug!("Tray icon clicked, showing the main window");
-                    show_main_window(tray.app_handle());
+/// Starts the native tray icon and its context menu.
+fn build_tray(app: &tauri::App, core: &CoreApp) -> Result<(), String> {
+    let tray_app = app.handle().clone();
+    let handle = tray::start(core, move |action| match action {
+        tray::TrayAction::Open => {
+            log::debug!("Tray open triggered, showing the main window");
+            show_main_window(&tray_app);
+        }
+        tray::TrayAction::PasteLast => paste_last_dictation(&tray_app),
+        tray::TrayAction::SwitchEngine(engine) => set_engine_from_tray(&tray_app, engine),
+        tray::TrayAction::ToggleHotkey => {
+            let enabled = !core_app(&tray_app).is_hotkey_enabled();
+            set_hotkey_enabled(&tray_app, enabled);
+        }
+        tray::TrayAction::OpenUpdate => {
+            if let Some(update) = core_app(&tray_app).update_info() {
+                if let Err(e) = links::open(&update.url) {
+                    log::error!("{}", e);
                 }
             }
-        })
-        .on_menu_event(|app, event| {
-            let id = event.id.as_ref();
-            if let Some(engine) = id.strip_prefix("engine:").and_then(Engine::parse) {
-                set_engine_from_tray(app, engine);
-                return;
+        }
+        tray::TrayAction::Exit => {
+            log::info!("Tray Exit clicked, terminating application");
+            if let Some(tray_state) = tray_app.try_state::<TrayState>() {
+                tray_state.0.shutdown();
             }
-            match id {
-                "open" => show_main_window(app),
-                "paste-last" => paste_last_dictation(app),
-                "update" => {
-                    let url = app.state::<AppState>().update.lock().unwrap().as_ref().map(|u| u.url.clone());
-                    if let Some(url) = url {
-                        if let Err(e) = links::open(&url) {
-                            log::error!("{}", e);
-                        }
-                    }
-                }
-                "exit" => {
-                    log::info!("Tray Exit clicked, terminating application");
-                    app.exit(0);
-                }
-                "toggle-hotkey" => {
-                    let enabled = !app.state::<AppState>().hotkey_enabled.load(Ordering::SeqCst);
-                    set_hotkey_enabled(app, enabled);
-                }
-                _ => {}
-            }
-        })
-        .build(app)?;
-
-    app.manage(TrayMenu {
-        menu,
-        open,
-        paste_last,
-        engine,
-        engines,
-        hotkey,
-        exit,
-        update,
-        update_shown: AtomicBool::new(false),
-    });
+            tray_app.exit(0);
+        }
+    })?;
+    app.manage(TrayState(handle));
     Ok(())
 }
 
@@ -1220,22 +1063,31 @@ fn main() {
 
     logger::init();
 
+    let _instance_guard = match single_instance::acquire(|| {
+        log::info!("Second instance launched, focusing the existing window");
+        if let Some(app) = TAURI_APP.get() {
+            show_main_window(app);
+        }
+    }) {
+        single_instance::Acquire::Primary(guard) => guard,
+        single_instance::Acquire::Secondary => return,
+    };
+
     let config_dir = config_dir();
     let settings = Settings::load(&config_dir);
     logger::set_enabled(settings.developer_mode);
     let startup_settings = settings.clone();
     let startup_dir = config_dir.clone();
     let autostarted = std::env::args().any(|arg| arg == autostart::ARG);
+    let core = CoreApp::new(
+        settings,
+        config_dir,
+        LocalEngine::new(LocalPaths::new(LocalPaths::default_root())),
+    );
+    let setup_core = core.clone();
 
     let app = tauri::Builder::default()
-        // Must be the first plugin, so a second launch is intercepted early
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            log::info!("Second instance launched, focusing the existing window");
-            show_main_window(app);
-        }))
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .manage(AppState::new(settings, config_dir))
-        .manage(LocalEngine::new(LocalPaths::new(LocalPaths::default_root())))
+        .manage(CoreState(core))
         .invoke_handler(tauri::generate_handler![
             // Settings and the dictation
             get_settings, save_settings, get_system_language, list_microphones,
@@ -1258,38 +1110,79 @@ fn main() {
                     log::info!("Main window closed and its WebView released, Typr keeps running in the tray");
                     // Closed while recording a new hotkey
                     let app = window.app_handle();
-                    if app.state::<AppState>().hotkeys_paused.swap(false, Ordering::SeqCst) {
+                    if core_app(app).swap_hotkeys_paused(false) {
                         resume_hotkeys(app);
                     }
                 }
             }
         })
         .setup(move |app| {
-            logger::attach_app(app.handle().clone());
-            app.state::<LocalEngine>().attach(app.handle().clone());
+            let core = setup_core;
+            let _ = TAURI_APP.set(app.handle().clone());
+            let tauri_bridge = app.handle().clone();
+            let sub = core.subscribe(move |event| match event {
+                AppEvent::RecordingState(s) => {
+                    let _ = tauri_bridge.emit("recording-state", s);
+                }
+                AppEvent::RecordingError(msg) => {
+                    let _ = tauri_bridge.emit("recording-error", msg);
+                }
+                AppEvent::TranscriptionFallback(n) => {
+                    let _ = tauri_bridge.emit("transcription-fallback", n);
+                }
+                AppEvent::HotkeyEnabled(on) => {
+                    let _ = tauri_bridge.emit("hotkey-enabled", on);
+                    refresh_tray(&tauri_bridge);
+                }
+                AppEvent::EngineChanged(e) => {
+                    let _ = tauri_bridge.emit("engine-changed", e);
+                    refresh_tray(&tauri_bridge);
+                }
+                AppEvent::UpdateAvailable(u) => {
+                    let _ = tauri_bridge.emit("update-available", u);
+                    refresh_tray(&tauri_bridge);
+                }
+                AppEvent::HistoryChanged(entries) => {
+                    let _ = tauri_bridge.emit(history::CHANGED_EVENT, entries);
+                }
+                AppEvent::LocalDownload(progress) => {
+                    let _ = tauri_bridge.emit(typr_lib::local::DOWNLOAD_EVENT, progress);
+                }
+                AppEvent::LocalChanged => {
+                    let _ = tauri_bridge.emit(typr_lib::local::CHANGED_EVENT, ());
+                }
+                AppEvent::LogEntry(entry) => {
+                    let _ = tauri_bridge.emit_to("main", "log-entry", entry);
+                }
+                AppEvent::TrayChanged => refresh_tray(&tauri_bridge),
+            });
+            app.manage(sub);
+
+            logger::attach_app(core.clone());
+            core.local_engine().attach(core.clone());
             // The latest dictations, kept between runs
             history::init(startup_dir.clone(), startup_settings.history_limit());
-            history::watch_files(app.handle().clone());
+            history::watch_files(core.clone());
             // Parakeet TDT 0.6B v3 became Parakeet Ultra: an old download is
             // removed silently and the new model downloads in its place
-            if app.state::<LocalEngine>().remove_retired_model() {
-                if let Err(e) = app.state::<LocalEngine>().download_model(typr_lib::local::catalog::DEFAULT_MODEL) {
+            if core.local_engine().remove_retired_model() {
+                if let Err(e) = core.local_engine().download_model(typr_lib::local::catalog::DEFAULT_MODEL) {
                     log::warn!("Parakeet Ultra didn't start downloading: {}", e);
                 }
             }
-            app.state::<LocalEngine>().restore_runtime();
+            core.local_engine().restore_runtime();
             log_environment(&startup_dir, &startup_settings);
             autostart::refresh();
             sounds::set_enabled(startup_settings.sounds);
             // A question typed into the quick ask window's field reads them when sent
-            ask::read_settings_with(|app| app.state::<AppState>().settings());
+            ask::read_settings_with(|core| core.settings());
 
-            build_tray(app, &startup_settings)?;
+            build_tray(app, &core).map_err(std::io::Error::other)?;
 
             // Recording indicator (small mic, always on top, top right or bottom
             // centre). It waits behind the edge of the screen or the taskbar and
             // slides in only while dictating
-            overlay::create(app.handle(), startup_settings.indicator_position);
+            overlay::create(startup_settings.indicator_position);
             sync_overlay(app.handle());
 
             if let Err(e) = register_hotkeys(app.handle(), &startup_settings) {
@@ -1310,11 +1203,11 @@ fn main() {
             // selection in front a few seconds after start (ask::preview)
             #[cfg(debug_assertions)]
             if let Some(question) = std::env::var("TYPR_ASK_PREVIEW").ok().filter(|q| !q.trim().is_empty()) {
-                let app = app.handle().clone();
-                tauri::async_runtime::spawn(async move {
+                let core = core.clone();
+                app::spawn(async move {
                     tokio::time::sleep(Duration::from_secs(4)).await;
-                    let settings = app.state::<AppState>().settings();
-                    ask::preview(&app, &settings, &question).await;
+                    let settings = core.settings();
+                    ask::preview(&core, &settings, &question).await;
                 });
             }
             Ok(())

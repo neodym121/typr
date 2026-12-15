@@ -3,20 +3,17 @@
 //! samples straight from memory, nothing is encoded. It also stands in for a
 //! cloud engine that failed, when a model is downloaded.
 
-use tauri::{AppHandle, Manager};
-
+use crate::app::AppHandle;
 use crate::local::LocalEngine;
 use crate::settings::{Engine, Settings};
 
-fn engine(app: &AppHandle) -> Result<LocalEngine, String> {
-    app.try_state::<LocalEngine>()
-        .map(|engine| engine.inner().clone())
-        .ok_or_else(|| "Local recognition is not initialised".to_string())
+fn engine(app: &AppHandle) -> LocalEngine {
+    app.local_engine().clone()
 }
 
 /// Transcribes with `model` (normally `settings.local_model`).
 pub async fn transcribe(app: &AppHandle, settings: &Settings, model: &str, samples: Vec<f32>) -> Result<String, String> {
-    let engine = engine(app)?;
+    let engine = engine(app);
     log::info!(
         "Local: model {}, backend {}, language {}",
         model,
@@ -30,16 +27,14 @@ pub async fn transcribe(app: &AppHandle, settings: &Settings, model: &str, sampl
 
 /// The downloaded model that can take over a failed cloud transcription.
 pub fn fallback_model(app: &AppHandle, settings: &Settings) -> Option<&'static str> {
-    engine(app).ok()?.fallback_model(&settings.local_model)
+    engine(app).fallback_model(&settings.local_model)
 }
 
 /// A dictation ended one way or another: start the unload countdown. A model
 /// that a fallback brought in while a cloud engine is chosen never stays for
 /// good.
 pub fn dictation_ended(app: &AppHandle, settings: &Settings) {
-    let Ok(engine) = engine(app) else {
-        return;
-    };
+    let engine = engine(app);
     if settings.engine == Engine::Local {
         engine.schedule_unload(&settings.local_unload);
     } else if engine.is_loaded() {

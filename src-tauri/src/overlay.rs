@@ -11,7 +11,6 @@
 
 use crate::settings::IndicatorPosition;
 use std::f32::consts::{FRAC_PI_4, PI, TAU};
-use tauri::AppHandle;
 
 /// What the indicator shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,58 +124,41 @@ impl Placement {
     }
 }
 
-pub fn create(app: &AppHandle, position: IndicatorPosition) {
+pub fn create(position: IndicatorPosition) {
     #[cfg(target_os = "windows")]
-    {
-        let _ = app;
-        native::create(position);
-    }
+    native::create(position);
     #[cfg(not(target_os = "windows"))]
-    webview::create(app, position);
+    let _ = position;
 }
 
 /// Moves the indicator to the top-right corner or the bottom centre.
-pub fn set_position(app: &AppHandle, position: IndicatorPosition) {
+pub fn set_position(position: IndicatorPosition) {
     #[cfg(target_os = "windows")]
-    {
-        let _ = app;
-        native::set_position(position);
-    }
+    native::set_position(position);
     #[cfg(not(target_os = "windows"))]
-    webview::set_position(app, position);
+    let _ = position;
 }
 
-pub fn set_indicator(app: &AppHandle, indicator: Indicator) {
+pub fn set_indicator(indicator: Indicator) {
     #[cfg(target_os = "windows")]
-    {
-        let _ = app;
-        native::set_indicator(indicator);
-    }
+    native::set_indicator(indicator);
     #[cfg(not(target_os = "windows"))]
-    webview::set_indicator(app, indicator);
+    let _ = indicator;
 }
 
 /// Briefly shows the error look (an accent ring) after a failed dictation.
-pub fn flash_error(app: &AppHandle) {
+pub fn flash_error() {
     #[cfg(target_os = "windows")]
-    {
-        let _ = app;
-        native::flash_error();
-    }
-    #[cfg(not(target_os = "windows"))]
-    webview::flash_error(app);
+    native::flash_error();
 }
 
 /// Allows or forbids the indicator. While forbidden it never appears: it is
 /// switched off in General, or the hotkey is turned off from the tray.
-pub fn set_enabled(app: &AppHandle, enabled: bool) {
+pub fn set_enabled(enabled: bool) {
     #[cfg(target_os = "windows")]
-    {
-        let _ = app;
-        native::set_enabled(enabled);
-    }
+    native::set_enabled(enabled);
     #[cfg(not(target_os = "windows"))]
-    webview::set_enabled(app, enabled);
+    let _ = enabled;
 }
 
 /// The primary screen's work area (without the taskbar) in physical pixels
@@ -188,14 +170,11 @@ pub fn primary_screen() -> Option<(ScreenRect, f64)> {
 
 /// Hides the indicator at once and keeps it away while the quick ask window
 /// is open: the window took the dot's place, and its own dot listens.
-pub fn set_suppressed(app: &AppHandle, suppressed: bool) {
+pub fn set_suppressed(suppressed: bool) {
     #[cfg(target_os = "windows")]
-    {
-        let _ = app;
-        native::set_suppressed(suppressed);
-    }
+    native::set_suppressed(suppressed);
     #[cfg(not(target_os = "windows"))]
-    webview::set_suppressed(app, suppressed);
+    let _ = suppressed;
 }
 
 // ── Rendering ───────────────────────────────────────────
@@ -788,170 +767,6 @@ mod native {
 
         DeleteDC(memory);
         ReleaseDC(std::ptr::null_mut(), screen);
-    }
-}
-
-// ── Other platforms: the original WebView overlay ───────
-
-#[cfg(not(target_os = "windows"))]
-mod webview {
-    use super::{Indicator, IndicatorPosition, Placement, ScreenRect, INDICATOR_SIZE, OFFSET_FROM_EDGE};
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    use std::sync::Mutex;
-    use std::time::Duration;
-    use tauri::{AppHandle, LogicalPosition, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
-
-    const LABEL: &str = "overlay";
-    const ERROR_MS: u64 = 2500;
-    /// The disc turns to its error look and back to idle after `ERROR_MS`,
-    /// unless a dictation has changed it meanwhile
-    const ERROR_JS: &str = "(function(){var d=document.getElementById('disc');if(!d)return;\
-                            d.dataset.state='error';clearTimeout(window.__typrError);\
-                            window.__typrError=setTimeout(function(){\
-                            if(d.dataset.state==='error')d.dataset.state='idle';},2500);})();";
-    /// Replays the slide in from behind the edge
-    const SLIDE_IN_JS: &str = "(function(){var r=document.getElementById('rail');if(!r)return;\
-                               r.classList.remove('sliding');void r.offsetWidth;\
-                               r.classList.add('sliding');})();";
-
-    static ENABLED: AtomicBool = AtomicBool::new(true);
-    static SUPPRESSED: AtomicBool = AtomicBool::new(false);
-    /// Recording or transcribing right now
-    static ACTIVE: AtomicBool = AtomicBool::new(false);
-    /// Bumped on every error flash, so only the latest one hides the window
-    static ERRORS: AtomicU64 = AtomicU64::new(0);
-    static POSITION: Mutex<IndicatorPosition> = Mutex::new(IndicatorPosition::TopRight);
-
-    fn place(app: &AppHandle, position: IndicatorPosition) -> Placement {
-        match app.primary_monitor().ok().flatten() {
-            Some(monitor) => {
-                let area = monitor.work_area();
-                let area = ScreenRect {
-                    x: area.position.x,
-                    y: area.position.y,
-                    width: area.size.width as i32,
-                    height: area.size.height as i32,
-                };
-                Placement::new(position, area, monitor.scale_factor())
-            }
-            None => Placement::fallback(position),
-        }
-    }
-
-    /// Which edge the page slides the disc in from
-    fn edge_js(position: IndicatorPosition) -> String {
-        let edge = if position == IndicatorPosition::BottomCenter { "bottom" } else { "top" };
-        format!("document.documentElement.dataset.edge='{}';", edge)
-    }
-
-    /// The indicator's window, hidden while idle: a small transparent one
-    /// without a frame, always on top, that never takes the focus.
-    pub fn create(app: &AppHandle, position: IndicatorPosition) {
-        *POSITION.lock().unwrap() = position;
-        let placement = place(app, position);
-        let built = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("src/overlay.html".into()))
-            .title("")
-            .visible(false)
-            .focused(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .decorations(false)
-            .shadow(false)
-            .transparent(true)
-            .resizable(false)
-            .inner_size(INDICATOR_SIZE, OFFSET_FROM_EDGE + INDICATOR_SIZE)
-            .position(placement.logical_x, placement.logical_y)
-            .build();
-        match built {
-            Ok(_) => log::info!("Overlay window created, hidden until a dictation starts"),
-            Err(e) => log::error!("Failed to create overlay: {}", e),
-        }
-    }
-
-    fn window(app: &AppHandle) -> Option<WebviewWindow> {
-        app.get_webview_window(LABEL)
-    }
-
-    fn eval(app: &AppHandle, js: &str) {
-        let Some(window) = window(app) else { return };
-        if let Err(e) = window.eval(js) {
-            log::debug!("Failed to update overlay: {}", e);
-        }
-    }
-
-    fn show(app: &AppHandle) {
-        if !ENABLED.load(Ordering::SeqCst) || SUPPRESSED.load(Ordering::SeqCst) {
-            return;
-        }
-        let Some(window) = window(app) else { return };
-        if !window.is_visible().unwrap_or(false) {
-            let position = *POSITION.lock().unwrap();
-            let _ = window.eval(&format!("{}{}", edge_js(position), SLIDE_IN_JS));
-            let _ = window.show();
-        }
-    }
-
-    pub fn set_position(app: &AppHandle, position: IndicatorPosition) {
-        *POSITION.lock().unwrap() = position;
-        let placement = place(app, position);
-        let Some(window) = window(app) else { return };
-        let _ = window.set_position(LogicalPosition::new(placement.logical_x, placement.logical_y));
-        let _ = window.eval(&edge_js(position));
-    }
-
-    fn hide(app: &AppHandle) {
-        if let Some(window) = window(app) {
-            let _ = window.hide();
-        }
-    }
-
-    pub fn set_indicator(app: &AppHandle, indicator: Indicator) {
-        let state = match indicator {
-            Indicator::Idle => "idle",
-            Indicator::Recording => "recording",
-            Indicator::Transcribing => "transcribing",
-        };
-        eval(app, &format!("document.getElementById('disc').dataset.state='{}';", state));
-
-        let active = indicator != Indicator::Idle;
-        ACTIVE.store(active, Ordering::SeqCst);
-        if active {
-            show(app);
-        } else {
-            hide(app);
-        }
-    }
-
-    pub fn flash_error(app: &AppHandle) {
-        eval(app, ERROR_JS);
-        show(app);
-
-        let flash = ERRORS.fetch_add(1, Ordering::SeqCst) + 1;
-        let app = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(ERROR_MS));
-            if ERRORS.load(Ordering::SeqCst) == flash && !ACTIVE.load(Ordering::SeqCst) {
-                hide(&app);
-            }
-        });
-    }
-
-    pub fn set_enabled(app: &AppHandle, enabled: bool) {
-        ENABLED.store(enabled, Ordering::SeqCst);
-        if !enabled {
-            hide(app);
-        } else if ACTIVE.load(Ordering::SeqCst) {
-            show(app);
-        }
-    }
-
-    pub fn set_suppressed(app: &AppHandle, suppressed: bool) {
-        SUPPRESSED.store(suppressed, Ordering::SeqCst);
-        if suppressed {
-            hide(app);
-        } else if ACTIVE.load(Ordering::SeqCst) {
-            show(app);
-        }
     }
 }
 

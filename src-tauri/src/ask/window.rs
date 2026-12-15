@@ -16,7 +16,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use tauri::AppHandle;
+use crate::app::AppHandle;
 
 use crate::overlay::{Placement, ScreenRect};
 use crate::settings::{IndicatorPosition, RecordingMode, Settings};
@@ -240,7 +240,7 @@ pub fn open(app: &AppHandle, settings: &Settings, empty: bool) -> Result<(), Str
         // Both dots are in the same place: the native one can go
         Event::Shown(_) => {
             SHOWN.store(true, Ordering::SeqCst);
-            crate::overlay::set_suppressed(&handle, true);
+            crate::overlay::set_suppressed(true);
         }
         // Folded away by its cross or the quick ask hotkey
         Event::Closed => super::close(&handle),
@@ -281,7 +281,7 @@ pub fn open(_app: &AppHandle, _settings: &Settings, _empty: bool) -> Result<(), 
 
 /// Puts the window on screen and waits until its first frame is there,
 /// so the recorder's Ready doesn't slide the native dot away before that.
-pub async fn reveal(app: &AppHandle) {
+pub async fn reveal() {
     send(Command::Reveal);
     let started = Instant::now();
     while !SHOWN.load(Ordering::SeqCst) && started.elapsed() < SHOWN_WAIT {
@@ -291,7 +291,7 @@ pub async fn reveal(app: &AppHandle) {
         log::debug!("Quick ask window on screen after {} ms", started.elapsed().as_millis());
     } else {
         log::warn!("The quick ask window didn't show in time");
-        crate::overlay::set_suppressed(app, true);
+        crate::overlay::set_suppressed(true);
     }
 }
 

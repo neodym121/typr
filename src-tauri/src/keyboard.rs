@@ -16,6 +16,16 @@ const VK_RCONTROL: u8 = 0xA3;
 const VK_LMENU: u8 = 0xA4;
 const VK_RMENU: u8 = 0xA5;
 
+/// Modifier flags and main virtual-key code for registering a system-wide key combination.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShortcutSpec {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+    pub win: bool,
+    pub vk: u8,
+}
+
 /// The keys a hotkey consists of.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HotkeyKeys {
@@ -47,6 +57,31 @@ impl HotkeyKeys {
             }
         }
         parsed
+    }
+
+    /// Validates and extracts the modifier flags and single virtual-key code
+    /// required by `RegisterHotKey`.
+    pub fn shortcut_spec(&self) -> Result<ShortcutSpec, String> {
+        if self.unknown > 0 {
+            return Err("Unrecognized key in hotkey".to_string());
+        }
+        if self.keys.is_empty() {
+            return Err("Hotkey has no non-modifier key".to_string());
+        }
+        if self.keys.len() > 1 {
+            return Err("Hotkey cannot have more than one non-modifier key".to_string());
+        }
+        let vk = self.keys[0];
+        if matches!(vk, 0x04 | 0x05 | 0x06) {
+            return Err("Mouse buttons cannot be registered as keyboard shortcuts".to_string());
+        }
+        Ok(ShortcutSpec {
+            ctrl: self.ctrl,
+            shift: self.shift,
+            alt: self.alt,
+            win: self.win,
+            vk,
+        })
     }
 
     /// Names of keys and mouse buttons held right now that aren't part of the
@@ -183,6 +218,13 @@ fn key_code(name: &str) -> Option<u8> {
         "Backslash" => 0xDC,
         "BracketRight" => 0xDD,
         "Quote" => 0xDE,
+        "AudioVolumeMute" => 0xAD,
+        "AudioVolumeDown" => 0xAE,
+        "AudioVolumeUp" => 0xAF,
+        "MediaTrackNext" => 0xB0,
+        "MediaTrackPrevious" => 0xB1,
+        "MediaStop" => 0xB2,
+        "MediaPlay" | "MediaPause" | "MediaPlayPause" => 0xB3,
         _ => return None,
     };
     Some(vk)
@@ -288,6 +330,25 @@ mod tests {
         assert_eq!(canonical("MouseBack"), "MouseBack");
         assert_eq!(canonical("Alt++KeyD"), "Alt+KeyD");
         assert_eq!(canonical(""), "");
+    }
+
+    #[test]
+    fn test_shortcut_spec() {
+        let spec = HotkeyKeys::parse("Ctrl+Shift+Space").shortcut_spec().unwrap();
+        assert_eq!(
+            spec,
+            ShortcutSpec {
+                ctrl: true,
+                shift: true,
+                alt: false,
+                win: false,
+                vk: 0x20,
+            }
+        );
+        assert!(HotkeyKeys::parse("Ctrl+Alt").shortcut_spec().is_err());
+        assert!(HotkeyKeys::parse("Ctrl+IntlRo").shortcut_spec().is_err());
+        assert!(HotkeyKeys::parse("MouseBack").shortcut_spec().is_err());
+        assert!(HotkeyKeys::parse("Ctrl+KeyA+KeyB").shortcut_spec().is_err());
     }
 
     #[test]

@@ -1,3 +1,4 @@
+pub mod app;
 pub mod settings;
 pub mod logger;
 pub mod net;
@@ -10,6 +11,7 @@ pub mod local;
 pub mod cleanup;
 pub mod i18n;
 pub mod keyboard;
+pub mod hotkey_combo;
 pub mod mouse;
 pub mod modifier_hotkey;
 pub mod escape_key;
@@ -26,3 +28,5 @@ pub mod history;
 pub mod autostart;
 pub mod updates;
 pub mod links;
+pub mod single_instance;
+pub mod tray;

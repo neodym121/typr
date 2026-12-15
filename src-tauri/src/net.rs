@@ -39,7 +39,7 @@ pub fn warm_up(url: String) {
     let Ok(client) = client() else {
         return;
     };
-    tauri::async_runtime::spawn(async move {
+    crate::app::spawn(async move {
         let started = Instant::now();
         match client.head(&url).timeout(WARM_UP_TIMEOUT).send().await {
             Ok(_) => log::debug!(

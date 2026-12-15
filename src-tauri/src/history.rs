@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter};
+use crate::app::{AppEvent, AppHandle};
 
 use crate::settings::{Engine, Settings};
 
@@ -278,9 +278,7 @@ fn persist(entries: &[Entry]) {
 }
 
 fn emit(app: &AppHandle, entries: &[Entry]) {
-    if let Err(e) = app.emit(CHANGED_EVENT, entries) {
-        log::debug!("Failed to emit {}: {}", CHANGED_EVENT, e);
-    }
+    app.emit(AppEvent::HistoryChanged(entries.to_vec()));
 }
 
 /// Adds an entry with its recording, drops the oldest ones over `limit` and

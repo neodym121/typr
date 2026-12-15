@@ -32,7 +32,7 @@ pub mod window;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tauri::AppHandle;
+use crate::app::{self, AppHandle};
 
 use crate::net;
 use crate::overlay;
@@ -160,7 +160,7 @@ impl Conversation {
 /// The answer being written
 struct Running {
     id: u64,
-    task: Option<tauri::async_runtime::JoinHandle<()>>,
+    task: Option<tokio::task::JoinHandle<()>>,
     /// Everything written so far, kept if the answer is stopped
     partial: Arc<Mutex<String>>,
 }
@@ -338,7 +338,7 @@ pub(crate) fn submit(app: &AppHandle, text: String) {
     };
     let settings = read(app);
     let app = app.clone();
-    tauri::async_runtime::spawn(async move {
+    app::spawn(async move {
         stop_answer();
         log::info!("Quick ask: a typed question ({} characters)", text.chars().count());
         if let Err(e) = answer(&app, &settings, Question { selection: None }, &text).await {
@@ -415,7 +415,7 @@ async fn answer(app: &AppHandle, settings: &Settings, question: Question, text: 
     start_answer(settings, id, messages, shown, generation);
 
     if first {
-        window::reveal(app).await;
+        window::reveal().await;
         mark_shown(generation);
     }
     Ok(())
@@ -473,7 +473,7 @@ pub async fn toggle(app: &AppHandle, settings: &Settings) {
     if !restored.is_empty() {
         tell(Command::Restore(restored));
     }
-    window::reveal(app).await;
+    window::reveal().await;
     mark_shown(generation);
 }
 
@@ -574,7 +574,7 @@ fn start_answer(
     tell_answer(id, question);
     tell_answer(id, Command::Answer { id });
 
-    let task = tauri::async_runtime::spawn(async move {
+    let task = app::spawn(async move {
         let started = Instant::now();
         log::info!(
             "Quick ask with {} (model {})",
@@ -898,7 +898,7 @@ pub fn close(app: &AppHandle) {
         was_open
     };
     window::destroy();
-    overlay::set_suppressed(app, false);
+    overlay::set_suppressed(false);
     if was_open {
         log::info!(
             "Quick ask closed, the conversation is {}",

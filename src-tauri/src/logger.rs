@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter};
+use crate::app::{AppEvent, AppHandle, WeakAppHandle};
 
 const MAX_ENTRIES: usize = 5000;
 
@@ -30,7 +30,7 @@ pub struct LogEntry {
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 static BUFFER: Mutex<VecDeque<LogEntry>> = Mutex::new(VecDeque::new());
-static APP: OnceLock<AppHandle> = OnceLock::new();
+static APP: OnceLock<WeakAppHandle> = OnceLock::new();
 static LOGGER: AppLogger = AppLogger;
 
 thread_local! {
@@ -47,7 +47,7 @@ pub fn init() {
 
 /// Gives the logger a handle for streaming entries to the main window.
 pub fn attach_app(app: AppHandle) {
-    let _ = APP.set(app);
+    let _ = APP.set(app.downgrade());
 }
 
 /// Turns collection on or off. Turning it off also drops what was collected.
@@ -94,8 +94,8 @@ pub fn record(level: log::Level, source: &str, message: String) {
         buffer.push_back(entry.clone());
     }
 
-    if let Some(app) = APP.get() {
-        let _ = app.emit_to("main", "log-entry", entry);
+    if let Some(app) = APP.get().and_then(|weak| weak.upgrade()) {
+        app.emit(AppEvent::LogEntry(entry));
     }
 
     IN_LOGGER.with(|flag| flag.set(false));

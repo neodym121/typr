@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use crate::app::{self, AppEvent, AppHandle, WeakAppHandle};
 
 use catalog::{Backend, ModelSpec, MODELS, RUNTIME};
 use download::{DownloadError, Expected};
@@ -152,7 +152,7 @@ pub struct LocalEngine {
 
 struct Inner {
     paths: Paths,
-    app: OnceLock<AppHandle>,
+    app: OnceLock<WeakAppHandle>,
     hardware: OnceLock<Hardware>,
     /// Started as the recognition process (Typr's own executable)
     worker_exe: PathBuf,
@@ -193,14 +193,12 @@ impl LocalEngine {
 
     /// Lets the engine send events to the main window
     pub fn attach(&self, app: AppHandle) {
-        let _ = self.inner.app.set(app);
+        let _ = self.inner.app.set(app.downgrade());
     }
 
     fn notify_changed(&self) {
-        if let Some(app) = self.inner.app.get() {
-            if let Err(e) = app.emit(CHANGED_EVENT, ()) {
-                log::debug!("Failed to emit {}: {}", CHANGED_EVENT, e);
-            }
+        if let Some(app) = self.inner.app.get().and_then(|weak| weak.upgrade()) {
+            app.emit(AppEvent::LocalChanged);
         }
     }
 
@@ -469,7 +467,7 @@ impl LocalEngine {
         let engine = self.clone();
         let model = model.to_string();
         let backend = backend.to_string();
-        tauri::async_runtime::spawn_blocking(move || {
+        app::spawn_blocking(move || {
             if let Err(e) = engine.prepare(&model, &backend) {
                 log::debug!("Model not preloaded: {}", e);
             }
@@ -484,7 +482,7 @@ impl LocalEngine {
             return;
         };
         let engine = self.clone();
-        tauri::async_runtime::spawn(async move {
+        app::spawn(async move {
             if !delay.is_zero() {
                 tokio::time::sleep(delay).await;
             }
@@ -506,7 +504,7 @@ impl LocalEngine {
     pub fn unload(&self, reason: &'static str) {
         self.inner.generation.fetch_add(1, Ordering::SeqCst);
         let engine = self.clone();
-        tauri::async_runtime::spawn_blocking(move || {
+        app::spawn_blocking(move || {
             let mut slot = lock(&engine.inner.model);
             engine.free_model(&mut slot, reason);
         });
@@ -563,8 +561,8 @@ impl LocalEngine {
             *last = Some(Instant::now());
         }
         let progress = lock(&job.progress).clone();
-        if let Some(app) = self.inner.app.get() {
-            let _ = app.emit(DOWNLOAD_EVENT, progress);
+        if let Some(app) = self.inner.app.get().and_then(|weak| weak.upgrade()) {
+            app.emit(AppEvent::LocalDownload(progress));
         }
     }
 
@@ -622,7 +620,7 @@ impl LocalEngine {
         // The components come with the model: it can't run without them
         self.fetch_missing_runtime();
         let engine = self.clone();
-        tauri::async_runtime::spawn(async move {
+        app::spawn(async move {
             let result = engine.fetch_model(&job, spec).await;
             engine.finish_job(&key, &job, result);
         });
@@ -701,7 +699,7 @@ impl LocalEngine {
         let job = self.start_job(key)?;
         log::info!("Downloading the transcribe.cpp runtime ({} MB)", megabytes(RUNTIME.size));
         let engine = self.clone();
-        tauri::async_runtime::spawn(async move {
+        app::spawn(async move {
             let result = engine.fetch_runtime(&job).await;
             engine.finish_job(key, &job, result);
         });
