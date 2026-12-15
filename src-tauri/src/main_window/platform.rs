@@ -47,11 +47,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SWP_NOACTIVATE, SWP_NOZORDER, SW_MINIMIZE, SW_RESTORE, SW_SHOW, WM_ACTIVATE, WM_APP,
     WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND,
     WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-    WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCHITTEST,
-    WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_PAINT, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_SIZE, WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
-    WM_XBUTTONUP, WNDCLASSEXW, WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
-    WS_THICKFRAME,
+    WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE,
+    WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCPAINT, WM_PAINT, WM_QUIT,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN,
+    WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSEXW, WS_CLIPCHILDREN, WS_MINIMIZEBOX,
+    WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 
 use crate::native_slint::{
@@ -73,6 +73,8 @@ const WINDOW_CLASS: &str = "TyprMainWindow";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptureMouseButton {
+    Left,
+    Right,
     Middle,
     Back,
     Forward,
@@ -93,6 +95,7 @@ pub enum CaptureInput {
 }
 
 pub type CaptureHook = Box<dyn FnMut(CaptureInput) -> bool>;
+pub type KeyHook = Box<dyn Fn(u16) -> bool>;
 pub type DropHook = Box<dyn FnMut(PathBuf)>;
 
 pub struct NativeMainWindow {
@@ -114,6 +117,7 @@ pub struct NativeMainWindow {
     keys: KeyTracker,
     capture_hook: RefCell<Option<CaptureHook>>,
     capture_gen: Cell<u64>,
+    key_hook: RefCell<Option<KeyHook>>,
     drop_hook: RefCell<Option<DropHook>>,
     drop_gen: Cell<u64>,
 }
@@ -148,6 +152,7 @@ impl NativeMainWindow {
             keys: KeyTracker::new(),
             capture_hook: RefCell::new(None),
             capture_gen: Cell::new(0),
+            key_hook: RefCell::new(None),
             drop_hook: RefCell::new(None),
             drop_gen: Cell::new(0),
         })
@@ -283,6 +288,10 @@ impl NativeMainWindow {
         *self.capture_hook.borrow_mut() = hook;
     }
 
+    pub fn set_key_hook(&self, hook: Option<KeyHook>) {
+        *self.key_hook.borrow_mut() = hook;
+    }
+
     pub fn set_drop_hook(&self, hook: Option<DropHook>) {
         self.drop_gen.set(self.drop_gen.get().wrapping_add(1));
         *self.drop_hook.borrow_mut() = hook;
@@ -392,6 +401,7 @@ impl NativeMainWindow {
         self.hwnd.set(std::ptr::null_mut());
         self.surface.borrow_mut().take();
         self.capture_hook.borrow_mut().take();
+        self.key_hook.borrow_mut().take();
         self.drop_hook.borrow_mut().take();
         self.shown.set(false);
         CURRENT.with(|current| {
@@ -719,6 +729,8 @@ unsafe extern "system" fn window_proc(
             window.activation.set(Some((wparam & 0xffff) as u32 != 0));
             DefWindowProcW(hwnd, message, wparam, lparam)
         }
+        WM_NCACTIVATE => 1,
+        WM_NCPAINT => 0,
         WM_CAPTURECHANGED => {
             if window.lbutton_down.replace(false) {
                 window.window.dispatch_event(WindowEvent::PointerReleased {
@@ -744,6 +756,16 @@ unsafe extern "system" fn window_proc(
                 pressed,
             }) {
                 return 0;
+            }
+            if pressed {
+                let consumed = window
+                    .key_hook
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|hook| hook(vk as u16));
+                if consumed {
+                    return 0;
+                }
             }
             window.keys.on_key(&window.window, vk, lparam, pressed);
             0
@@ -779,6 +801,12 @@ unsafe extern "system" fn window_proc(
         }
         WM_LBUTTONDOWN | WM_LBUTTONUP => {
             let down = message == WM_LBUTTONDOWN;
+            if window.try_capture(CaptureInput::Mouse {
+                button: CaptureMouseButton::Left,
+                pressed: down,
+            }) {
+                return 0;
+            }
             let position = logical_pos(low_word(lparam), high_word(lparam), window.scale.get());
             window.last_cursor.set(position);
             if down {
@@ -803,9 +831,15 @@ unsafe extern "system" fn window_proc(
             0
         }
         WM_RBUTTONDOWN | WM_RBUTTONUP => {
+            let down = message == WM_RBUTTONDOWN;
+            if window.try_capture(CaptureInput::Mouse {
+                button: CaptureMouseButton::Right,
+                pressed: down,
+            }) {
+                return 0;
+            }
             let position = logical_pos(low_word(lparam), high_word(lparam), window.scale.get());
             let button = PointerEventButton::Right;
-            let down = message == WM_RBUTTONDOWN;
             window.window.dispatch_event(if down {
                 WindowEvent::PointerPressed { position, button }
             } else {

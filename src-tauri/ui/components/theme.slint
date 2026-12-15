@@ -1,0 +1,290 @@
+// Exact color tokens, typography scale, border radii, hairline helpers, and
+// smooth waveform utilities matching src/style.css.
+
+export global Theme {
+    // Palette & surfaces
+    out property <color> bg: #262624;
+    out property <color> surface-sidebar: #1f1e1d;
+    out property <color> surface-canvas: #262624;
+    out property <color> surface-card: #30302e;
+    out property <color> surface-inset: #262624;
+    out property <color> surface-raised: #3d3d3a;
+    out property <color> surface-subtle: #33332f;
+    out property <color> surface-black: #000000;
+    out property <color> backdrop: #0c0c0b99;
+
+    // Interactive overlays
+    out property <color> hover-fill: #f8f8f60d;
+    out property <color> hover-card-fill: #f8f8f606;
+    out property <color> active-fill: #f8f8f614;
+
+    // Text
+    out property <color> text-primary: #f8f8f6;
+    out property <color> text-secondary: #c2c0b6;
+    out property <color> text-muted: #9c9a92;
+    out property <color> text-faint: #7b7974;
+    out property <color> text-on-light: #121212;
+    out property <color> button-primary-hover: #ffffff;
+
+    // Translucent borders & premixed opaque equivalents (avoid corner artifacts
+    // in Slint's software renderer where border & background meet)
+    out property <color> border: #f8f8f614;
+    out property <color> border-strong: #f8f8f624;
+    out property <color> border-hover: #f8f8f63d;
+    out property <color> border-focus: #f8f8f666;
+    out property <color> border-canvas: #363634;
+    out property <color> border-card: #40403d;
+    out property <color> border-card-strong: #4c4c49;
+    out property <color> border-raised: #565652;
+    out property <color> border-danger: #d9775773;
+
+    // Semantic accents
+    out property <color> accent: #d97757;
+    out property <color> accent-soft: #d9775729;
+    out property <color> accent-subtle: #d977570f;
+    out property <color> accent-border: #d9775759;
+    out property <color> accent-light: #e8a88f;
+    out property <color> success: #a9c295;
+}
+
+// Smooth 0 -> 1 -> 0 wave for status light breathing.
+export component Wave {
+    in property <duration> period: 1200ms;
+    property <float> t: mod(animation-tick() / 1ms, self.period / 1ms) / (self.period / 1ms);
+    property <float> tri: self.t < 0.5 ? self.t * 2 : (1 - self.t) * 2;
+    out property <float> value: self.tri * self.tri * (3 - 2 * self.tri);
+}
+
+// Clean 1px bordered rounded box drawn via nested fills (no corner bleed in
+// software renderer).
+export component OutlinedBox inherits Rectangle {
+    in property <color> fill: Theme.surface-card;
+    in property <color> edge: Theme.border-card;
+    in property <length> radius: 12px;
+    background: root.edge;
+    border-radius: root.radius;
+    clip: true;
+
+    inner := Rectangle {
+        x: 1px;
+        y: 1px;
+        width: max(0px, parent.width - 2px);
+        height: max(0px, parent.height - 2px);
+        border-radius: max(0px, root.radius - 1px);
+        background: root.fill;
+    }
+}
+
+export component Card inherits Rectangle {
+    in property <length> pad-x: 16px;
+    in property <length> pad-y: 0px;
+    in property <color> fill: Theme.surface-card;
+    in property <color> edge: Theme.border-card;
+    in property <length> radius: 12px;
+    background: root.edge;
+    border-radius: root.radius;
+
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: max(0px, parent.width - 2px);
+        height: max(0px, parent.height - 2px);
+        border-radius: max(0px, root.radius - 1px);
+        background: root.fill;
+    }
+
+    VerticalLayout {
+        padding-left: root.pad-x;
+        padding-right: root.pad-x;
+        padding-top: root.pad-y;
+        padding-bottom: root.pad-y;
+        @children
+    }
+}
+
+export component PageHeader inherits VerticalLayout {
+    in property <string> title;
+    in property <string> description;
+    spacing: 6px;
+    padding-bottom: 24px;
+
+    Text {
+        text: root.title;
+        font-family: "Source Serif 4";
+        font-size: 30px;
+        font-weight: 400;
+        letter-spacing: -0.3px;
+        color: Theme.text-primary;
+        wrap: word-wrap;
+    }
+
+    if root.description != "": Text {
+        text: root.description;
+        font-size: 15px;
+        color: Theme.text-muted;
+        wrap: word-wrap;
+    }
+}
+
+export component GroupTitle inherits VerticalLayout {
+    in property <string> text;
+    padding-top: 24px;
+    padding-bottom: 8px;
+    padding-left: 2px;
+
+    Text {
+        text: root.text;
+        font-size: 12px;
+        font-weight: 500;
+        color: Theme.text-muted;
+    }
+}
+
+component PrefTextBlock inherits VerticalLayout {
+    in property <string> name;
+    in property <string> hint: "";
+    in property <string> error-text: "";
+    in property <bool> clickable-hint: false;
+    in property <string> clickable-badge: "";
+    in property <string> badge-after: "";
+    callback badge-clicked();
+
+    alignment: center;
+    spacing: 3px;
+
+    Text {
+        text: root.name;
+        font-size: 14px;
+        font-weight: 500;
+        color: Theme.text-primary;
+        wrap: word-wrap;
+    }
+
+    if root.hint != "": Text {
+        text: root.hint;
+        font-size: 12px;
+        color: Theme.text-muted;
+        wrap: word-wrap;
+    }
+
+    if root.clickable-hint && root.clickable-badge != "": HorizontalLayout {
+        alignment: start;
+        padding-top: 2px;
+        spacing: 6px;
+        TouchArea {
+            height: 22px;
+            mouse-cursor: pointer;
+            clicked => { root.badge-clicked(); }
+            Rectangle {
+                height: 22px;
+                border-radius: 4px;
+                background: parent.has-hover ? Theme.border-strong : Theme.surface-canvas;
+                border-width: 1px;
+                border-color: Theme.border-card-strong;
+                HorizontalLayout {
+                    padding-left: 7px;
+                    padding-right: 7px;
+                    Text {
+                        text: root.clickable-badge;
+                        font-family: "Consolas";
+                        font-size: 11.5px;
+                        color: Theme.text-primary;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        if root.badge-after != "": Text {
+            horizontal-stretch: 1;
+            text: root.badge-after;
+            font-size: 12px;
+            color: Theme.text-muted;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+
+    if root.error-text != "": Text {
+        text: root.error-text;
+        font-size: 12px;
+        color: Theme.accent-light;
+        wrap: word-wrap;
+    }
+}
+
+export component PrefRow inherits VerticalLayout {
+    in property <string> name;
+    in property <string> hint: "";
+    in property <string> error-text: "";
+    in property <bool> show-divider: true;
+    in property <bool> clickable-hint: false;
+    in property <string> clickable-badge: "";
+    in property <string> badge-after: "";
+    callback badge-clicked();
+
+    VerticalLayout {
+        padding-top: 12px;
+        padding-bottom: 12px;
+
+        HorizontalLayout {
+            spacing: 20px;
+            alignment: stretch;
+
+            PrefTextBlock {
+                horizontal-stretch: 1;
+                name: root.name;
+                hint: root.hint;
+                error-text: root.error-text;
+                clickable-hint: root.clickable-hint;
+                clickable-badge: root.clickable-badge;
+                badge-after: root.badge-after;
+                badge-clicked => { root.badge-clicked(); }
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                @children
+            }
+        }
+    }
+
+    if root.show-divider: Rectangle {
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+export component WidePrefRow inherits VerticalLayout {
+    in property <string> name;
+    in property <string> hint: "";
+    in property <string> error-text: "";
+    in property <bool> show-divider: true;
+
+    VerticalLayout {
+        padding-top: 12px;
+        padding-bottom: 12px;
+
+        HorizontalLayout {
+            spacing: 20px;
+            alignment: stretch;
+
+            PrefTextBlock {
+                horizontal-stretch: 1;
+                name: root.name;
+                hint: root.hint;
+                error-text: root.error-text;
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                @children
+            }
+        }
+    }
+
+    if root.show-divider: Rectangle {
+        height: 1px;
+        background: Theme.border;
+    }
+}

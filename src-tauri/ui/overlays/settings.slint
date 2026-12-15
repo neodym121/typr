@@ -1,0 +1,612 @@
+// Settings modal overlay (#settings-modal): General, API keys, Hotkeys, and
+// conditional Developer log viewer tabs.
+
+import { Card, GroupTitle, PrefRow, Theme, WidePrefRow } from "../components/theme.slint";
+import { Strings } from "../components/i18n.slint";
+import {
+    ApiKeyItem, AppButton, AppIconButton, AppLineEdit, KeyCapButton, LogItem,
+    SegmentedControl, ToggleSwitch,
+} from "../components/widgets.slint";
+
+export component SettingsModal inherits Rectangle {
+    in property <bool> open: false;
+    // 0 = general, 1 = keys, 2 = hotkeys, 3 = developer
+    in-out property <int> active-tab: 0;
+    in property <bool> dev-mode: false;
+    in property <int> unseen-errors: 0;
+
+    // General tab state
+    in-out property <bool> autostart: true;
+    // 0 = en, 1 = ru
+    in property <int> language-index: 0;
+    in-out property <bool> post-process-assistants: false;
+    in-out property <bool> developer-mode: false;
+
+    // API keys tab state (split cleanly so dividers match group ends)
+    in property <[ApiKeyItem]> provider-keys;
+    in property <[ApiKeyItem]> search-keys;
+
+    // Hotkeys tab state
+    in property <string> hotkey-display: "Ctrl+Shift+Space";
+    in property <string> ask-hotkey-display: "Ctrl+Alt";
+    in property <string> select-edit-hotkey-display: "Ctrl+Shift+E";
+    // "" | "dictation" | "ask" | "selectedit"
+    in property <string> recording-slot: "";
+    in property <string> dictation-hint: "";
+    in property <bool> dictation-hint-error: false;
+    in property <string> ask-hint: "";
+    in property <bool> ask-hint-error: false;
+    in property <string> select-edit-hint: "";
+    in property <bool> select-edit-hint-error: false;
+    // 0 = toggle, 1 = push-to-talk
+    in property <int> recording-mode-index: 1;
+
+    // Developer tab state
+    // 0 = all, 1 = error, 2 = warn, 3 = info, 4 = debug
+    in property <int> log-level-index: 0;
+    in property <string> log-count-all: "0";
+    in property <string> log-count-error: "0";
+    in property <string> log-count-warn: "0";
+    in property <string> log-count-info: "0";
+    in property <string> log-count-debug: "0";
+    in property <int> log-error-count: 0;
+    in-out property <string> log-search: "";
+    in property <string> log-copy-label: Strings.developer-copy;
+    in property <[LogItem]> log-items;
+    in property <int> total-log-count: 0;
+    in-out property <bool> log-at-bottom: true;
+
+    property <int> scroll-logs-nonce: 0;
+
+    callback close-requested();
+    callback start-drag();
+    callback tab-changed(int);
+    callback autostart-toggled(bool);
+    callback language-changed(int);
+    callback post-process-assistants-toggled(bool);
+    callback open-setup-clicked();
+    callback developer-mode-toggled(bool);
+    callback api-key-edited(string, string);
+    callback api-key-committed(string, string);
+    callback start-record-hotkey(string);
+    callback recording-mode-changed(int);
+    callback log-level-changed(int);
+    callback log-search-changed(string);
+    callback log-copy-clicked();
+    callback log-clear-clicked();
+    callback log-jump-to-latest();
+
+    public function scroll-logs-to-bottom() {
+        root.scroll-logs-nonce += 1;
+        root.log-at-bottom = true;
+    }
+
+    visible: root.open;
+
+    // Dimmed backdrop covering the whole window
+    if root.open: TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => { root.close-requested(); }
+
+        Rectangle {
+            background: Theme.backdrop;
+        }
+    }
+
+    // Centered dialog surface
+    if root.open: Rectangle {
+        property <length> box-w: min(600px, max(320px, root.width - 48px));
+        property <length> box-h: min(480px, max(300px, root.height - 48px));
+
+        x: (root.width - self.box-w) / 2;
+        y: (root.height - self.box-h) / 2;
+        width: self.box-w;
+        height: self.box-h;
+        border-radius: 16px;
+        background: Theme.border-card-strong;
+        clip: true;
+
+        // Absorb clicks on the dialog background so backdrop doesn't close it
+        TouchArea { }
+
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: max(0px, parent.width - 2px);
+            height: max(0px, parent.height - 2px);
+            border-radius: 15px;
+            background: Theme.bg;
+            clip: true;
+
+            VerticalLayout {
+                // Header: segmented tabs + close button, empty space drags window
+                Rectangle {
+                    height: 60px;
+
+                    TouchArea {
+                        pointer-event(ev) => {
+                            if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
+                                root.start-drag();
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-top: 14px;
+                        padding-bottom: 14px;
+                        padding-left: 20px;
+                        padding-right: 14px;
+                        spacing: 12px;
+
+                        SegmentedControl {
+                            horizontal-stretch: 1;
+                            count: root.dev-mode ? 4 : 3;
+                            full-width: true;
+                            active: root.active-tab;
+                            label0: Strings.settings-main;
+                            label1: Strings.nav-keys;
+                            label2: Strings.nav-hotkeys;
+                            label3: Strings.nav-developer;
+                            count3: root.unseen-errors > 0 ? root.unseen-errors : "";
+                            alert1: false;
+                            selected(i) => {
+                                root.active-tab = i;
+                                root.tab-changed(i);
+                            }
+                        }
+
+                        AppIconButton {
+                            width: 32px;
+                            height: 32px;
+                            icon-source: @image-url("../icons/x.svg");
+                            icon-size: 16px;
+                            clicked => { root.close-requested(); }
+                        }
+                    }
+                }
+
+                // Hairline separator under header
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+
+                // Tab 0–2 scrollable container
+                if root.active-tab != 3: Flickable {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    content-height: modal-body.preferred-height;
+
+                    modal-body := VerticalLayout {
+                        padding-top: 20px;
+                        padding-bottom: 24px;
+                        padding-left: 20px;
+                        padding-right: 20px;
+
+                        // ── Tab 0: General ─────────────────────────────
+                        if root.active-tab == 0: Card {
+                            PrefRow {
+                                name: Strings.general-autostart;
+                                hint: Strings.general-autostart-hint;
+                                ToggleSwitch {
+                                    checked <=> root.autostart;
+                                    toggled(v) => { root.autostart-toggled(v); }
+                                }
+                            }
+
+                            PrefRow {
+                                name: Strings.general-language;
+                                hint: Strings.general-language-hint;
+                                SegmentedControl {
+                                    count: 2;
+                                    active: root.language-index;
+                                    label0: "English";
+                                    label1: "Русский";
+                                    selected(i) => { root.language-changed(i); }
+                                }
+                            }
+
+                            PrefRow {
+                                name: Strings.general-assistants-post;
+                                hint: Strings.general-assistants-post-hint;
+                                ToggleSwitch {
+                                    checked <=> root.post-process-assistants;
+                                    toggled(v) => { root.post-process-assistants-toggled(v); }
+                                }
+                            }
+
+                            PrefRow {
+                                name: Strings.general-setup;
+                                hint: Strings.general-setup-hint;
+                                AppButton {
+                                    text: Strings.general-setup-run;
+                                    variant: "secondary";
+                                    compact: true;
+                                    clicked => { root.open-setup-clicked(); }
+                                }
+                            }
+
+                            PrefRow {
+                                name: Strings.general-dev-mode;
+                                hint: Strings.general-dev-mode-hint;
+                                show-divider: false;
+                                ToggleSwitch {
+                                    checked <=> root.developer-mode;
+                                    toggled(v) => { root.developer-mode-toggled(v); }
+                                }
+                            }
+                        }
+
+                        // Slint attribution: plain logo + caption at the bottom left
+                        if root.active-tab == 0: HorizontalLayout {
+                            padding-top: 16px;
+                            padding-left: 2px;
+                            spacing: 10px;
+                            alignment: start;
+
+                            Image {
+                                source: @image-url("../assets/slint-logo.png");
+                                width: 80px;
+                                height: 24px;
+                                image-fit: contain;
+                                colorize: Theme.text-muted;
+                            }
+
+                            Text {
+                                text: "works on your machine";
+                                font-size: 12px;
+                                color: Theme.text-muted;
+                                vertical-alignment: bottom;
+                            }
+                        }
+
+                        // ── Tab 1: API keys ────────────────────────────
+                        if root.active-tab == 1: VerticalLayout {
+                            Text {
+                                text: Strings.keys-desc;
+                                font-size: 13px;
+                                color: Theme.text-muted;
+                                wrap: word-wrap;
+                            }
+
+                            Rectangle { height: 14px; }
+
+                            Card {
+                                for k[idx] in root.provider-keys: PrefRow {
+                                    name: k.name;
+                                    hint: k.hint;
+                                    show-divider: idx + 1 < root.provider-keys.length;
+                                    AppLineEdit {
+                                        width: 240px;
+                                        text: k.value;
+                                        placeholder: k.placeholder;
+                                        password: true;
+                                        edited(v) => { root.api-key-edited(k.id, v); }
+                                        blurred(v) => { root.api-key-committed(k.id, v); }
+                                        submitted(v) => { root.api-key-committed(k.id, v); }
+                                    }
+                                }
+                            }
+
+                            if root.search-keys.length > 0: VerticalLayout {
+                                GroupTitle { text: Strings.keys-search-title; }
+
+                                Card {
+                                    for k[idx] in root.search-keys: PrefRow {
+                                        name: k.name;
+                                        hint: k.hint;
+                                        show-divider: idx + 1 < root.search-keys.length;
+                                        AppLineEdit {
+                                            width: 240px;
+                                            text: k.value;
+                                            placeholder: k.placeholder;
+                                            password: true;
+                                            edited(v) => { root.api-key-edited(k.id, v); }
+                                            blurred(v) => { root.api-key-committed(k.id, v); }
+                                            submitted(v) => { root.api-key-committed(k.id, v); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                padding-top: 12px;
+                                Text {
+                                    text: Strings.keys-note;
+                                    font-size: 12px;
+                                    color: Theme.text-faint;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        // ── Tab 2: Hotkeys ─────────────────────────────
+                        if root.active-tab == 2: VerticalLayout {
+                            // Dictation hotkeys section
+                            Text {
+                                text: Strings.hotkeys-dictation;
+                                font-size: 12px;
+                                font-weight: 500;
+                                color: Theme.text-muted;
+                            }
+                            Rectangle { height: 8px; }
+
+                            Card {
+                                PrefRow {
+                                    name: Strings.recording-hotkey;
+                                    hint: root.dictation-hint-error ? "" : root.dictation-hint;
+                                    error-text: root.dictation-hint-error ? root.dictation-hint : "";
+                                    KeyCapButton {
+                                        text: root.hotkey-display;
+                                        recording: root.recording-slot == "dictation";
+                                        clicked => { root.start-record-hotkey("dictation"); }
+                                    }
+                                }
+
+                                WidePrefRow {
+                                    name: Strings.recording-mode;
+                                    hint: Strings.recording-mode-hint;
+                                    show-divider: false;
+                                    SegmentedControl {
+                                        count: 2;
+                                        active: root.recording-mode-index;
+                                        label0: Strings.recording-toggle;
+                                        label1: Strings.recording-ptt;
+                                        selected(i) => { root.recording-mode-changed(i); }
+                                    }
+                                }
+                            }
+
+                            GroupTitle { text: Strings.hotkeys-ask; }
+
+                            Card {
+                                PrefRow {
+                                    name: Strings.recording-hotkey;
+                                    hint: root.ask-hint-error ? "" : root.ask-hint;
+                                    error-text: root.ask-hint-error ? root.ask-hint : "";
+                                    show-divider: false;
+                                    KeyCapButton {
+                                        text: root.ask-hotkey-display;
+                                        recording: root.recording-slot == "ask";
+                                        clicked => { root.start-record-hotkey("ask"); }
+                                    }
+                                }
+                            }
+
+                            GroupTitle { text: Strings.hotkeys-select; }
+
+                            Card {
+                                PrefRow {
+                                    name: Strings.recording-hotkey;
+                                    hint: root.select-edit-hint-error ? "" : root.select-edit-hint;
+                                    error-text: root.select-edit-hint-error ? root.select-edit-hint : "";
+                                    show-divider: false;
+                                    KeyCapButton {
+                                        text: root.select-edit-hotkey-display;
+                                        recording: root.recording-slot == "selectedit";
+                                        clicked => { root.start-record-hotkey("selectedit"); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ── Tab 3: Developer (fills height cleanly) ────────────
+                if root.active-tab == 3: VerticalLayout {
+                    vertical-stretch: 1;
+                    padding: 20px;
+                    spacing: 12px;
+
+                    // Log toolbar: level filter on the first line, text filter and
+                    // actions on the second, so longer Russian labels never squeeze
+                    // the search field away.
+                    VerticalLayout {
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            alignment: start;
+                            SegmentedControl {
+                                count: 5;
+                                compact: true;
+                                active: root.log-level-index;
+                                label0: Strings.developer-all;
+                                label1: Strings.developer-errors;
+                                label2: Strings.developer-warnings;
+                                label3: Strings.developer-info;
+                                label4: Strings.developer-debug;
+                                count0: root.log-count-all;
+                                count1: root.log-count-error;
+                                count2: root.log-count-warn;
+                                count3: root.log-count-info;
+                                count4: root.log-count-debug;
+                                alert1: root.log-error-count > 0;
+                                selected(i) => { root.log-level-changed(i); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            AppLineEdit {
+                                horizontal-stretch: 1;
+                                text <=> root.log-search;
+                                placeholder: Strings.developer-filter;
+                                control-height: 28px;
+                                edited(v) => { root.log-search-changed(v); }
+                            }
+
+                            AppButton {
+                                text: root.log-copy-label;
+                                compact: true;
+                                custom-height: 28px;
+                                clicked => { root.log-copy-clicked(); }
+                            }
+
+                            AppButton {
+                                text: Strings.developer-clear;
+                                compact: true;
+                                custom-height: 28px;
+                                clicked => { root.log-clear-clicked(); }
+                            }
+                        }
+                    }
+
+                    // Black log console box
+                    Rectangle {
+                        vertical-stretch: 1;
+                        min-height: 160px;
+                        border-radius: 12px;
+                        background: Theme.border-card-strong;
+                        clip: true;
+
+                        Rectangle {
+                            x: 1px;
+                            y: 1px;
+                            width: max(0px, parent.width - 2px);
+                            height: max(0px, parent.height - 2px);
+                            border-radius: 11px;
+                            background: Theme.surface-black;
+                            clip: true;
+
+                            log-flick := Flickable {
+                                x: 0px;
+                                y: 0px;
+                                width: parent.width;
+                                height: parent.height;
+                                content-width: self.width;
+                                content-height: max(self.height, log-list.preferred-height);
+                                property <int> scroll-nonce: root.scroll-logs-nonce;
+
+                                changed scroll-nonce => {
+                                    self.content-y = min(0px, self.height - self.content-height);
+                                }
+
+                                changed content-y => {
+                                    root.log-at-bottom = (log-flick.content-height <= log-flick.height)
+                                        || (-log-flick.content-y + log-flick.height >= log-flick.content-height - 16px);
+                                }
+
+                                log-list := VerticalLayout {
+                                    padding-top: 10px;
+                                    padding-bottom: 10px;
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    spacing: 1px;
+
+                                    if root.log-items.length == 0: VerticalLayout {
+                                        padding-top: 64px;
+                                        alignment: center;
+                                        Text {
+                                            text: root.total-log-count == 0
+                                                ? Strings.developer-empty
+                                                : Strings.developer-no-match;
+                                            font-size: 13px;
+                                            color: Theme.text-faint;
+                                            horizontal-alignment: center;
+                                        }
+                                    }
+
+                                    for item in root.log-items: HorizontalLayout {
+                                        padding-top: 3px;
+                                        padding-bottom: 3px;
+                                        padding-left: 6px;
+                                        padding-right: 6px;
+                                        spacing: 8px;
+
+                                        Text {
+                                            width: 64px;
+                                            text: item.time;
+                                            font-family: "Consolas";
+                                            font-size: 11px;
+                                            color: Theme.text-faint;
+                                        }
+
+                                        Text {
+                                            width: 34px;
+                                            text: item.level-short;
+                                            font-family: "Consolas";
+                                            font-size: 10px;
+                                            font-weight: 600;
+                                            color: item.level == "ERROR" ? Theme.accent-light
+                                                : (item.level == "WARN" ? Theme.text-primary
+                                                : (item.level == "DEBUG" ? Theme.text-faint : Theme.text-muted));
+                                        }
+
+                                        Text {
+                                            width: 68px;
+                                            text: item.source;
+                                            font-family: "Consolas";
+                                            font-size: 11px;
+                                            color: Theme.text-muted;
+                                            overflow: elide;
+                                        }
+
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: item.message;
+                                            font-family: "Consolas";
+                                            font-size: 11.5px;
+                                            color: item.level == "ERROR" ? Theme.accent-light : Theme.text-primary;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Floating "Jump to latest" pill when scrolled up
+                            if !root.log-at-bottom && root.log-items.length > 0: jump-ta := TouchArea {
+                                x: parent.width - self.width - 14px;
+                                y: parent.height - self.height - 12px;
+                                width: jump-row.preferred-width + 20px;
+                                height: 28px;
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    log-flick.content-y = min(0px, log-flick.height - log-flick.content-height);
+                                    root.log-at-bottom = true;
+                                    root.log-jump-to-latest();
+                                }
+
+                                Rectangle {
+                                    border-radius: 999px;
+                                    background: Theme.border-raised;
+                                    Rectangle {
+                                        x: 1px;
+                                        y: 1px;
+                                        width: max(0px, parent.width - 2px);
+                                        height: max(0px, parent.height - 2px);
+                                        border-radius: 998px;
+                                        background: jump-ta.has-hover ? #4d4d49 : Theme.surface-raised;
+
+                                        jump-row := HorizontalLayout {
+                                            padding-left: 10px;
+                                            padding-right: 10px;
+                                            spacing: 5px;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Image {
+                                                    source: @image-url("../icons/arrow-down.svg");
+                                                    width: 12px;
+                                                    height: 12px;
+                                                    colorize: Theme.text-primary;
+                                                }
+                                            }
+                                            Text {
+                                                text: Strings.developer-jump;
+                                                font-size: 11.5px;
+                                                font-weight: 500;
+                                                color: Theme.text-primary;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

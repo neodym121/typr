@@ -1,0 +1,680 @@
+// First-run setup wizard overlay (#setup): step 0 Language, step 1 Engine,
+// step 2 Configure (local models or API key/model + speech language), step 3 Done.
+
+import { Card, PrefRow, Theme, WidePrefRow } from "../components/theme.slint";
+import { Strings } from "../components/i18n.slint";
+import {
+    AppButton, AppLineEdit, BadgePill, DropdownBox, KeyCapButton,
+    LocalProgressBar, SegmentedControl, SetupModelItem, ToggleSwitch,
+} from "../components/widgets.slint";
+
+component SetupChoiceCard inherits TouchArea {
+    in property <string> title;
+    in property <string> about: "";
+    in property <string> extra: "";
+    in property <string> badge: "";
+    in property <bool> selected: false;
+    in property <bool> choice-enabled: true;
+
+    horizontal-stretch: 1;
+    enabled: root.choice-enabled;
+    mouse-cursor: root.choice-enabled ? pointer : default;
+
+    Rectangle {
+        border-radius: 12px;
+        background: root.selected ? Theme.text-primary
+            : (root.choice-enabled && root.has-hover ? Theme.border-card-strong : Theme.border-card);
+        opacity: root.choice-enabled ? 1.0 : 0.45;
+
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: max(0px, parent.width - 2px);
+            height: max(0px, parent.height - 2px);
+            border-radius: 11px;
+            background: root.selected ? #3d3d3a
+                : (root.choice-enabled && root.has-hover ? #343431 : Theme.surface-card);
+        }
+
+        VerticalLayout {
+            padding-top: 14px;
+            padding-bottom: 14px;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 4px;
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                Text {
+                    text: root.title;
+                    font-size: 14.5px;
+                    font-weight: 500;
+                    color: Theme.text-primary;
+                    vertical-alignment: center;
+                }
+
+                if root.badge != "": VerticalLayout {
+                    alignment: center;
+                    BadgePill {
+                        text: root.badge;
+                        highlight: false;
+                    }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+            }
+
+            if root.about != "": Text {
+                text: root.about;
+                font-size: 12.5px;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+            }
+
+            if root.extra != "": Text {
+                text: root.extra;
+                font-size: 11.5px;
+                color: Theme.text-muted;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+component SetupModelCard inherits Rectangle {
+    in property <SetupModelItem> item;
+    callback picked(string);
+    callback download-clicked(string);
+
+    border-radius: 12px;
+    background: root.item.selected ? Theme.text-primary
+        : (card-ta.has-hover ? Theme.border-card-strong : Theme.border-card);
+
+    card-ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.picked(root.item.id); }
+
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: max(0px, parent.width - 2px);
+            height: max(0px, parent.height - 2px);
+            border-radius: 11px;
+            background: root.item.selected ? #3d3d3a
+                : (card-ta.has-hover ? #343431 : Theme.surface-card);
+        }
+
+        VerticalLayout {
+            padding-top: 14px;
+            padding-bottom: 14px;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 4px;
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                Text {
+                    text: root.item.name;
+                    font-size: 14.5px;
+                    font-weight: 500;
+                    color: Theme.text-primary;
+                    vertical-alignment: center;
+                }
+
+                if root.item.badge != "": VerticalLayout {
+                    alignment: center;
+                    BadgePill {
+                        text: root.item.badge;
+                    }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+            }
+
+            if root.item.about != "": Text {
+                text: root.item.about;
+                font-size: 12.5px;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+            }
+
+            if root.item.meta != "": Text {
+                text: root.item.meta;
+                font-size: 11.5px;
+                color: Theme.text-muted;
+                wrap: word-wrap;
+            }
+
+            // Download / installed state footer
+            VerticalLayout {
+                padding-top: 4px;
+                spacing: 6px;
+
+                if root.item.downloading || root.item.installing: HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        LocalProgressBar {
+                            value: root.item.installing ? 1.0 : root.item.progress;
+                            indeterminate: root.item.installing || root.item.indeterminate;
+                        }
+                    }
+                    Text {
+                        text: root.item.progress-text;
+                        font-size: 11.5px;
+                        color: Theme.text-muted;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if !(root.item.downloading || root.item.installing) && root.item.installed: HorizontalLayout {
+                    spacing: 5px;
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            source: @image-url("../icons/check.svg");
+                            width: 13px;
+                            height: 13px;
+                            colorize: Theme.success;
+                        }
+                    }
+                    Text {
+                        text: Strings.setup-downloaded;
+                        font-size: 12px;
+                        font-weight: 500;
+                        color: Theme.success;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if !(root.item.downloading || root.item.installing) && !root.item.installed: HorizontalLayout {
+                    alignment: start;
+                    AppButton {
+                        text: Strings.local-download;
+                        variant: "secondary";
+                        compact: true;
+                        clicked => { root.download-clicked(root.item.id); }
+                    }
+                }
+
+                if root.item.error != "": Text {
+                    text: root.item.error;
+                    font-size: 12px;
+                    color: Theme.accent-light;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
+export component SetupOverlay inherits Rectangle {
+    in property <bool> open: false;
+    // 0 = language, 1 = engine, 2 = configure, 3 = done
+    in property <int> step: 0;
+    in property <string> step-text: "Step 1 of 4";
+    // 0 = en, 1 = ru
+    in property <int> language-index: 0;
+
+    // Engine selection step ("local" | "groq" | "assemblyai" | "polza")
+    in property <string> selected-engine: "groq";
+    in property <string> recommended-engine: "groq";
+    in property <bool> local-supported: true;
+    in property <bool> local-cpu-only: false;
+
+    // Configure step
+    in property <[SetupModelItem]> local-models;
+    in property <string> key-title: "Groq API key";
+    in property <string> key-text: "Paste your API key so Typr can send audio to Groq.";
+    in-out property <string> engine-api-key: "";
+    in property <string> key-placeholder: "gsk_...";
+    in property <string> groq-model-label: "Whisper Large v3 Turbo";
+    in property <bool> groq-dropdown-open: false;
+    in property <string> assemblyai-model-label: "Universal-3.5 Pro";
+    in property <bool> assemblyai-dropdown-open: false;
+    in property <string> recognition-lang-label: "Detect automatically";
+    in property <bool> rec-lang-dropdown-open: false;
+
+    // Done step
+    in property <string> done-text: "Everything is ready. Hold the hotkey while you speak and release it when done; Typr will paste the text where your cursor is.";
+    in property <string> hotkey-display: "Ctrl+Shift+Space";
+    in property <bool> recording-hotkey: false;
+    in property <string> hotkey-hint: Strings.setup-hotkey-hint;
+    in property <bool> hotkey-hint-error: false;
+    // 0 = toggle, 1 = push-to-talk
+    in property <int> recording-mode-index: 1;
+    in-out property <bool> autostart: true;
+    in-out property <bool> check-updates: true;
+
+    callback start-drag();
+    callback skip-clicked();
+    callback back-clicked();
+    callback next-clicked();
+    callback language-picked(int);
+    callback engine-picked(string);
+    callback local-model-picked(string);
+    callback local-model-download(string);
+    callback api-key-edited(string);
+    callback api-key-committed(string);
+    callback get-key-clicked();
+    callback open-groq-dropdown(length, length, length, length);
+    callback open-assemblyai-dropdown(length, length, length, length);
+    callback open-rec-lang-dropdown(length, length, length, length);
+    callback record-hotkey-clicked();
+    callback recording-mode-changed(int);
+    callback autostart-toggled(bool);
+    callback updates-toggled(bool);
+
+    visible: root.open;
+
+    if root.open: TouchArea {
+        width: 100%;
+        height: 100%;
+        Rectangle { background: Theme.bg; }
+    }
+
+    // Window drag bar across top edge of setup screen
+    if root.open: TouchArea {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: 36px;
+        pointer-event(ev) => {
+            if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
+                root.start-drag();
+            }
+        }
+    }
+
+    if root.open: Rectangle {
+        property <length> col-w: min(640px, max(320px, root.width - 64px));
+        x: (root.width - self.col-w) / 2;
+        y: 0px;
+        width: self.col-w;
+        height: root.height;
+
+        VerticalLayout {
+            padding-top: 36px;
+            padding-bottom: 24px;
+            spacing: 0px;
+
+            // Header: logo + step indicator + Skip link
+            HorizontalLayout {
+                height: 32px;
+                spacing: 12px;
+                padding-bottom: 20px;
+
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("../assets/logo.svg");
+                        width: 28px;
+                        height: 28px;
+                    }
+                }
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.step-text;
+                    font-size: 13px;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+
+                // Leave right padding on narrow windows so Skip clears WindowControls
+                VerticalLayout {
+                    alignment: center;
+                    padding-right: root.width < 820px ? 64px : 0px;
+                    skip-ta := TouchArea {
+                        height: 26px;
+                        mouse-cursor: pointer;
+                        clicked => { root.skip-clicked(); }
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            Text {
+                                text: Strings.setup-skip;
+                                font-size: 13px;
+                                color: skip-ta.has-hover ? Theme.text-primary : Theme.text-muted;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Scrollable step content
+            Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: body-col.preferred-height;
+
+                body-col := VerticalLayout {
+                    padding-top: 8px;
+                    padding-bottom: 20px;
+                    spacing: 10px;
+
+                    // ── Step 0: Language ───────────────────────────────
+                    if root.step == 0: VerticalLayout {
+                        spacing: 10px;
+
+                        Text {
+                            text: Strings.setup-welcome;
+                            font-family: "Source Serif 4";
+                            font-size: 30px;
+                            font-weight: 400;
+                            color: Theme.text-primary;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: Strings.setup-welcome-text;
+                            font-size: 14px;
+                            color: Theme.text-muted;
+                            wrap: word-wrap;
+                        }
+                        Rectangle { height: 10px; }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            SetupChoiceCard {
+                                title: "English";
+                                about: Strings.setup-interface-en;
+                                selected: root.language-index == 0;
+                                clicked => { root.language-picked(0); }
+                            }
+                            SetupChoiceCard {
+                                title: "Русский";
+                                about: Strings.setup-interface-ru;
+                                selected: root.language-index == 1;
+                                clicked => { root.language-picked(1); }
+                            }
+                        }
+                    }
+
+                    // ── Step 1: Engine ─────────────────────────────────
+                    if root.step == 1: VerticalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            text: Strings.setup-engine-title;
+                            font-family: "Source Serif 4";
+                            font-size: 28px;
+                            font-weight: 400;
+                            color: Theme.text-primary;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: Strings.setup-engine-text;
+                            font-size: 14px;
+                            color: Theme.text-muted;
+                            wrap: word-wrap;
+                        }
+                        Rectangle { height: 10px; }
+
+                        SetupChoiceCard {
+                            title: Strings.setup-engine-local;
+                            about: Strings.setup-engine-local-about;
+                            extra: !root.local-supported
+                                ? Strings.local-unsupported
+                                : (root.local-cpu-only ? Strings.setup-engine-local-cpu : "");
+                            badge: root.recommended-engine == "local" ? Strings.setup-recommended : "";
+                            selected: root.selected-engine == "local";
+                            choice-enabled: root.local-supported;
+                            clicked => { root.engine-picked("local"); }
+                        }
+                        SetupChoiceCard {
+                            title: "Groq";
+                            about: Strings.setup-engine-groq-about;
+                            badge: root.recommended-engine == "groq" ? Strings.setup-recommended : "";
+                            selected: root.selected-engine == "groq";
+                            clicked => { root.engine-picked("groq"); }
+                        }
+                        SetupChoiceCard {
+                            title: "AssemblyAI";
+                            about: Strings.setup-engine-assemblyai-about;
+                            badge: root.recommended-engine == "assemblyai" ? Strings.setup-recommended : "";
+                            selected: root.selected-engine == "assemblyai";
+                            clicked => { root.engine-picked("assemblyai"); }
+                        }
+                        SetupChoiceCard {
+                            title: "Polza";
+                            about: Strings.setup-engine-polza-about;
+                            badge: root.recommended-engine == "polza" ? Strings.setup-recommended : "";
+                            selected: root.selected-engine == "polza";
+                            clicked => { root.engine-picked("polza"); }
+                        }
+                    }
+
+                    // ── Step 2: Configure engine ───────────────────────
+                    if root.step == 2: VerticalLayout {
+                        spacing: 10px;
+
+                        if root.selected-engine == "local": VerticalLayout {
+                            spacing: 8px;
+
+                            Text {
+                                text: Strings.setup-local-title;
+                                font-family: "Source Serif 4";
+                                font-size: 28px;
+                                font-weight: 400;
+                                color: Theme.text-primary;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: Strings.setup-local-text;
+                                font-size: 14px;
+                                color: Theme.text-muted;
+                                wrap: word-wrap;
+                            }
+                            Rectangle { height: 6px; }
+
+                            if !root.local-supported: Text {
+                                text: Strings.local-unsupported;
+                                font-size: 13px;
+                                color: Theme.text-muted;
+                                wrap: word-wrap;
+                            }
+
+                            if root.local-supported: VerticalLayout {
+                                spacing: 8px;
+                                for item in root.local-models: SetupModelCard {
+                                    item: item;
+                                    picked(id) => { root.local-model-picked(id); }
+                                    download-clicked(id) => { root.local-model-download(id); }
+                                }
+                            }
+                        }
+
+                        if root.selected-engine != "local": VerticalLayout {
+                            spacing: 10px;
+
+                            Text {
+                                text: root.key-title;
+                                font-family: "Source Serif 4";
+                                font-size: 28px;
+                                font-weight: 400;
+                                color: Theme.text-primary;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.key-text;
+                                font-size: 14px;
+                                color: Theme.text-muted;
+                                wrap: word-wrap;
+                            }
+                            Rectangle { height: 6px; }
+
+                            Card {
+                                PrefRow {
+                                    name: Strings.engine-api-key;
+                                    show-divider: root.selected-engine == "groq" || root.selected-engine == "assemblyai";
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        AppLineEdit {
+                                            width: 220px;
+                                            text <=> root.engine-api-key;
+                                            placeholder: root.key-placeholder;
+                                            password: true;
+                                            edited(v) => { root.api-key-edited(v); }
+                                            blurred(v) => { root.api-key-committed(v); }
+                                            submitted(v) => { root.api-key-committed(v); }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            AppButton {
+                                                text: Strings.setup-get-key;
+                                                variant: "secondary";
+                                                compact: true;
+                                                clicked => { root.get-key-clicked(); }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if root.selected-engine == "groq": PrefRow {
+                                    name: Strings.engine-model;
+                                    hint: Strings.engine-model-hint;
+                                    show-divider: false;
+                                    DropdownBox {
+                                        width: 240px;
+                                        current-text: root.groq-model-label;
+                                        is-open: root.groq-dropdown-open;
+                                        open-requested(x, y, w, h) => { root.open-groq-dropdown(x, y, w, h); }
+                                    }
+                                }
+
+                                if root.selected-engine == "assemblyai": PrefRow {
+                                    name: Strings.engine-model;
+                                    hint: Strings.setup-assemblyai-russian;
+                                    show-divider: false;
+                                    DropdownBox {
+                                        width: 240px;
+                                        current-text: root.assemblyai-model-label;
+                                        is-open: root.assemblyai-dropdown-open;
+                                        open-requested(x, y, w, h) => { root.open-assemblyai-dropdown(x, y, w, h); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Speech recognition language card (for every engine)
+                        Card {
+                            PrefRow {
+                                name: Strings.engine-recognition-language;
+                                hint: Strings.engine-recognition-language-hint;
+                                show-divider: false;
+                                DropdownBox {
+                                    width: 240px;
+                                    current-text: root.recognition-lang-label;
+                                    is-open: root.rec-lang-dropdown-open;
+                                    open-requested(x, y, w, h) => { root.open-rec-lang-dropdown(x, y, w, h); }
+                                }
+                            }
+                        }
+                    }
+
+                    // ── Step 3: Done ───────────────────────────────────
+                    if root.step == 3: VerticalLayout {
+                        spacing: 10px;
+
+                        Text {
+                            text: Strings.setup-done-title;
+                            font-family: "Source Serif 4";
+                            font-size: 28px;
+                            font-weight: 400;
+                            color: Theme.text-primary;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: root.done-text;
+                            font-size: 14px;
+                            color: Theme.text-muted;
+                            wrap: word-wrap;
+                        }
+
+                        VerticalLayout {
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 10px;
+                            alignment: center;
+
+                            HorizontalLayout {
+                                alignment: center;
+                                KeyCapButton {
+                                    large: true;
+                                    text: root.hotkey-display;
+                                    recording: root.recording-hotkey;
+                                    clicked => { root.record-hotkey-clicked(); }
+                                }
+                            }
+
+                            Text {
+                                text: root.hotkey-hint;
+                                font-size: 12px;
+                                color: root.hotkey-hint-error ? Theme.accent-light : Theme.text-muted;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        Card {
+                            WidePrefRow {
+                                name: Strings.recording-mode;
+                                hint: Strings.recording-mode-hint;
+                                SegmentedControl {
+                                    count: 2;
+                                    active: root.recording-mode-index;
+                                    label0: Strings.recording-toggle;
+                                    label1: Strings.recording-ptt;
+                                    selected(i) => { root.recording-mode-changed(i); }
+                                }
+                            }
+
+                            PrefRow {
+                                name: Strings.general-autostart;
+                                hint: Strings.general-autostart-hint;
+                                ToggleSwitch {
+                                    checked <=> root.autostart;
+                                    toggled(v) => { root.autostart-toggled(v); }
+                                }
+                            }
+
+                            PrefRow {
+                                name: Strings.general-updates;
+                                hint: Strings.general-updates-hint;
+                                show-divider: false;
+                                ToggleSwitch {
+                                    checked <=> root.check-updates;
+                                    toggled(v) => { root.updates-toggled(v); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Footer: Back + Next / Finish
+            HorizontalLayout {
+                padding-top: 12px;
+                height: 48px;
+
+                if root.step > 0: AppButton {
+                    text: Strings.setup-back;
+                    variant: "secondary";
+                    clicked => { root.back-clicked(); }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                AppButton {
+                    text: root.step == 3 ? Strings.setup-finish : Strings.setup-next;
+                    variant: "primary";
+                    clicked => { root.next-clicked(); }
+                }
+            }
+        }
+    }
+}

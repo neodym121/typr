@@ -2,8 +2,7 @@
 
 <p align="left">
   <a href="https://github.com/neodym121/typr/releases/latest"><img src="https://img.shields.io/github/v/release/neodym121/typr?logo=github" alt="release" /></a>
-  <a href="https://tauri.app/"><img src="https://img.shields.io/badge/tauri-2-blue?logo=tauri" alt="tauri" /></a>
-  <a href="https://slint.dev/"><img src="https://img.shields.io/badge/slint-1.18-blue?logo=slint" alt="slint" /></a>
+  <a href="https://slint.dev/"><img src="https://img.shields.io/badge/slint-1.19-blue?logo=slint" alt="slint" /></a>
   <a href="https://github.com/neodym121/typr/blob/main/LICENSE"><img src="https://img.shields.io/github/license/neodym121/typr" alt="license" /></a>
 </p>
 
@@ -31,7 +30,7 @@ Typr is a lightweight desktop dictation app for Windows.
 
 ### App
 
-- **Tiny footprint:** up to 15 MB of RAM! The settings window's WebView is released when it's closed, and the recording indicator and the Quick Ask window are drawn natively.
+- **Tiny footprint:** up to 15 MB of RAM! The whole interface — the settings window, Quick Ask and the recording indicator — is drawn natively with [Slint](https://slint.dev/), without a WebView.
 - **Developer mode:** a live log of everything the app does, for troubleshooting.
 - **English and Russian interface**, dark and minimal.
 
@@ -44,11 +43,11 @@ git tag v3.8.1
 git push origin v3.8.1
 ```
 
-Local development needs [Rust](https://rustup.rs/) and [Node.js](https://nodejs.org/) 20+:
+Local development needs only [Rust](https://rustup.rs/):
 
 ```bash
-npm install
-npm run tauri dev
+cd src-tauri
+cargo run
 ```
 
 ## Screenshot
@@ -60,7 +59,7 @@ npm run tauri dev
 ## Credits
 
 - Original project by [albertshiney](https://github.com/albertshiney/typr)
-- Quick Ask window: [Slint](https://slint.dev/) (Royalty-free license 2.0)
+- Interface: [Slint](https://slint.dev/) (Royalty-free license 2.0)
 - Icons: [Lucide](https://lucide.dev/) (ISC); flags: [Twemoji](https://github.com/jdecked/twemoji) (CC-BY 4.0)
 - Sounds: [hex](https://github.com/anomalyco/hex) by [anomalyco](https://github.com/anomalyco/)
 - AI tools were used in the development of this software

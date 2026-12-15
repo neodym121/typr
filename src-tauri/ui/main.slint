@@ -1,0 +1,973 @@
+// Root MainWindow for Typr (pure native Slint UI).
+// Embeds Inter (400/500/600) + Source Serif 4 (400) for English & Cyrillic
+// typography and composes the sidebar, 6 main pages, Settings modal, Setup
+// wizard, floating DropdownPopup, and frameless window controls.
+
+import "fonts/Inter-Regular.ttf";
+import "fonts/Inter-Medium.ttf";
+import "fonts/Inter-SemiBold.ttf";
+import "fonts/SourceSerif4-Regular.ttf";
+
+import { Theme } from "components/theme.slint";
+import { Strings } from "components/i18n.slint";
+import {
+    ApiKeyItem, DropdownItem, HistoryItem, LocalModelItem, LogItem,
+    ModelOption, SetupModelItem, SidebarNavButton, StatusPill,
+    TranslateLanguageItem,
+} from "components/widgets.slint";
+import { DropdownPopup } from "components/dropdown_popup.slint";
+import { BasicsPage } from "pages/basics.slint";
+import { EnginePage } from "pages/engine.slint";
+import { PostProcessPage } from "pages/postprocess.slint";
+import { QuickAskPage } from "pages/quick_ask.slint";
+import { SelectEditPage } from "pages/select_edit.slint";
+import { HistoryPage } from "pages/history.slint";
+import { SettingsModal } from "overlays/settings.slint";
+import { SetupOverlay } from "overlays/setup.slint";
+
+export {
+    Theme,
+    Strings,
+    ApiKeyItem,
+    DropdownItem,
+    HistoryItem,
+    LocalModelItem,
+    LogItem,
+    ModelOption,
+    SetupModelItem,
+    TranslateLanguageItem,
+}
+
+export component MainWindow inherits Window {
+    title: "Typr";
+    preferred-width: 900px;
+    preferred-height: 600px;
+    default-font-family: "Inter";
+    default-font-size: 13.5px;
+    background: Theme.bg;
+    no-frame: true;
+
+    // ── App chrome & navigation state ──────────────────────
+    property <length> sidebar-w: root.width < 820px ? 184px : 220px;
+    property <length> content-pad-x: root.width < 820px ? 20px : 36px;
+    property <length> main-w: max(320px, root.width - root.sidebar-w);
+    property <length> page-w: min(720px, max(280px, root.main-w - 2 * root.content-pad-x));
+    in property <string> app-version: "";
+    // 0 = basics, 1 = engine, 2 = postprocess, 3 = ask, 4 = selectedit, 5 = history
+    in-out property <int> active-section: 0;
+    in property <string> status-state: "ready";
+    in property <string> status-label: Strings.status-ready;
+    in property <string> status-detail: "";
+    in property <string> update-badge-text: "";
+    in property <int> unseen-errors: 0;
+
+    // Shared window & app preferences reflected across pages/overlays
+    in property <int> language-index: 0;
+    in property <string> hotkey-display: "Ctrl+Shift+Space";
+    in property <string> ask-hotkey-display: "Ctrl+Alt";
+    in property <string> select-edit-hotkey-display: "Ctrl+Shift+E";
+    in property <int> recording-mode-index: 1;
+    in property <bool> local-supported: true;
+    in property <string> recognition-lang-label: "Detect automatically";
+    in property <string> groq-model-label: "Whisper Large v3 Turbo";
+    in property <string> assemblyai-model-label: "Universal-3.5 Pro";
+
+    // ── Basics page state ──────────────────────────────────
+    in property <string> mic-label: "System default";
+    in-out property <bool> basics-show-indicator: true;
+    in property <int> basics-indicator-position: 0;
+    in-out property <bool> basics-sounds: true;
+    in-out property <bool> basics-save-chat: false;
+    in-out property <bool> basics-ignore-fullscreen: false;
+    in-out property <bool> basics-check-updates: true;
+    in property <string> basics-updates-hint: Strings.general-updates-hint;
+    in property <bool> basics-updates-note-accent: false;
+    in property <string> basics-updates-action-text: Strings.general-updates-check;
+    in property <bool> basics-updates-checking: false;
+    in property <bool> basics-update-ready-to-download: false;
+
+    // ── Engine page state ──────────────────────────────────
+    in property <int> engine-index: 1;
+    in property <string> local-runtime-message: "";
+    in property <string> local-runtime-action: "";
+    in property <[LocalModelItem]> local-models;
+    in property <int> local-backend-index: 0;
+    in property <bool> vulkan-available: true;
+    in property <string> local-fallback-reason: "";
+    in property <string> local-unload-label: "After 5 minutes";
+    in-out property <string> engine-polza-model: "openai/whisper-large-v3";
+    in-out property <string> engine-polza-provider: "";
+    in-out property <bool> engine-fallback-local: true;
+
+    // ── Post-processing page state ─────────────────────────
+    in-out property <bool> post-enabled: false;
+    in-out property <bool> post-translate: false;
+    in property <[TranslateLanguageItem]> post-translate-languages;
+    in property <string> post-provider: "gemini";
+    in property <string> post-provider-label: "Gemini";
+    in-out property <string> post-polza-provider: "";
+    in property <string> post-model-id: "";
+    in property <string> post-model-current-label: "";
+    in-out property <string> post-model-search: "";
+    in property <[ModelOption]> post-model-options;
+    in property <string> post-model-status: "";
+    in property <bool> post-model-status-error: false;
+    in property <bool> post-model-loading: false;
+    in property <int> post-preset-index: 0;
+    in property <string> post-preset-hint: Strings.post-base-hint;
+    in-out property <string> post-custom-prompt: "";
+    in-out property <bool> post-nothink-enabled: false;
+    in property <string> post-nothink-mode-label: "none";
+    in property <string> post-nothink-test-target: "";
+    in property <bool> post-nothink-testing: false;
+    in property <string> post-nothink-test-result: "";
+    in property <string> post-nothink-test-outcome: "idle";
+    in-out property <bool> post-append-space: false;
+
+    // ── Quick Ask page state ───────────────────────────────
+    in-out property <bool> ask-enabled: false;
+    in property <string> ask-enabled-hint: "";
+    in property <string> ask-enabled-hint-after: "";
+    in property <string> ask-provider: "gemini";
+    in property <string> ask-provider-label: "Gemini";
+    in-out property <string> ask-polza-provider: "";
+    in property <string> ask-model-id: "";
+    in property <string> ask-model-current-label: "";
+    in-out property <string> ask-model-search: "";
+    in property <[ModelOption]> ask-model-options;
+    in property <string> ask-model-status: "";
+    in property <bool> ask-model-status-error: false;
+    in property <bool> ask-model-loading: false;
+    in-out property <bool> ask-reasoning-enabled: false;
+    in property <string> ask-reasoning-mode: "none";
+    in property <string> ask-reasoning-mode-label: "none";
+    in property <bool> ask-editing-reasoning-custom: false;
+    in-out property <string> ask-reasoning-custom-draft: "";
+    in-out property <bool> ask-web-search: false;
+
+    // ── Select&Edit page state ─────────────────────────────
+    in-out property <bool> select-enabled: false;
+    in property <string> select-enabled-hint: "";
+    in property <string> select-enabled-hint-after: "";
+    in property <string> select-provider: "gemini";
+    in property <string> select-provider-label: "Gemini";
+    in-out property <string> select-polza-provider: "";
+    in property <string> select-model-id: "";
+    in property <string> select-model-current-label: "";
+    in-out property <string> select-model-search: "";
+    in property <[ModelOption]> select-model-options;
+    in property <string> select-model-status: "";
+    in property <bool> select-model-status-error: false;
+    in property <bool> select-model-loading: false;
+    in-out property <bool> select-nothink-enabled: false;
+    in property <string> select-nothink-mode-label: "none";
+    in property <string> select-nothink-test-target: "";
+    in property <bool> select-nothink-testing: false;
+    in property <string> select-nothink-test-result: "";
+    in property <string> select-nothink-test-outcome: "idle";
+
+    // ── History page state ─────────────────────────────────
+    in property <string> history-limit-label: "20";
+    in property <string> history-upload-label: Strings.history-upload;
+    in property <bool> history-uploading: false;
+    in property <string> history-status-text: "";
+    in property <bool> history-status-error: false;
+    in property <[HistoryItem]> history-entries;
+
+    // ── Settings modal state ───────────────────────────────
+    in-out property <bool> settings-open: false;
+    in-out property <int> settings-active-tab: 0;
+    in-out property <bool> settings-autostart: true;
+    in-out property <bool> settings-post-process-assistants: false;
+    in-out property <bool> settings-developer-mode: false;
+    in property <[ApiKeyItem]> provider-keys;
+    in property <[ApiKeyItem]> search-keys;
+    in property <string> recording-hotkey-slot: "";
+    in property <string> dictation-hotkey-hint: "";
+    in property <bool> dictation-hotkey-hint-error: false;
+    in property <string> ask-hotkey-hint: "";
+    in property <bool> ask-hotkey-hint-error: false;
+    in property <string> select-edit-hotkey-hint: "";
+    in property <bool> select-edit-hotkey-hint-error: false;
+    in property <int> log-level-index: 0;
+    in property <string> log-count-all: "0";
+    in property <string> log-count-error: "0";
+    in property <string> log-count-warn: "0";
+    in property <string> log-count-info: "0";
+    in property <string> log-count-debug: "0";
+    in property <int> log-error-count: 0;
+    in-out property <string> log-search: "";
+    in property <string> log-copy-label: Strings.developer-copy;
+    in property <[LogItem]> log-items;
+    in property <int> total-log-count: 0;
+    in-out property <bool> log-at-bottom: true;
+
+    // ── Setup wizard state ─────────────────────────────────
+    in-out property <bool> setup-open: false;
+    in property <int> setup-step: 0;
+    in property <string> setup-step-text: "Step 1 of 4";
+    in property <string> setup-selected-engine: "groq";
+    in property <string> setup-recommended-engine: "groq";
+    in property <bool> setup-local-cpu-only: false;
+    in property <[SetupModelItem]> setup-local-models;
+    in property <string> setup-key-title: "Groq API key";
+    in property <string> setup-key-text: "Paste your API key so Typr can send audio to Groq.";
+    in-out property <string> setup-engine-api-key: "";
+    in property <string> setup-key-placeholder: "gsk_...";
+    in property <string> setup-done-text: "Everything is ready. Hold the hotkey while you speak and release it when done; Typr will paste the text where your cursor is.";
+    in property <bool> setup-recording-hotkey: false;
+    in property <string> setup-hotkey-hint: Strings.setup-hotkey-hint;
+    in property <bool> setup-hotkey-hint-error: false;
+
+    // ── Shared dropdown popup state ────────────────────────
+    in-out property <string> active-dropdown-id: "";
+    in property <string> dropdown-selected-id: "";
+    in property <[DropdownItem]> dropdown-items;
+    in property <length> dropdown-anchor-x: 0px;
+    in property <length> dropdown-anchor-y: 0px;
+    in property <length> dropdown-anchor-w: 200px;
+    in property <length> dropdown-anchor-h: 32px;
+
+    // ── Callbacks: Window chrome & nav ─────────────────────
+    callback start-drag();
+    callback minimize-window();
+    callback close-window();
+    callback section-changed(int);
+    callback open-update-clicked();
+    callback open-settings-clicked();
+
+    // ── Callbacks: Basics ──────────────────────────────────
+    callback basics-indicator-toggled(bool);
+    callback basics-indicator-position-changed(int);
+    callback basics-sounds-toggled(bool);
+    callback basics-save-chat-toggled(bool);
+    callback basics-fullscreen-toggled(bool);
+    callback basics-updates-action-clicked();
+    callback basics-updates-toggled(bool);
+
+    // ── Callbacks: Engine ──────────────────────────────────
+    callback engine-changed(int);
+    callback local-download-runtime();
+    callback local-download-model(string);
+    callback local-cancel-download(string);
+    callback local-make-model-default(string);
+    callback local-delete-model(string);
+    callback local-backend-changed(int);
+    callback engine-polza-changed(string, string);
+    callback engine-fallback-toggled(bool);
+
+    // ── Callbacks: Post-processing ─────────────────────────
+    callback post-enabled-toggled(bool);
+    callback post-translate-toggled(bool);
+    callback post-translate-language-picked(string);
+    callback post-polza-provider-changed(string);
+    callback post-refresh-models();
+    callback post-search-changed(string);
+    callback post-model-selected(string);
+    callback post-preset-changed(int);
+    callback post-custom-prompt-edited(string);
+    callback post-custom-prompt-blurred(string);
+    callback post-nothink-toggled(bool);
+    callback post-test-nothink();
+    callback post-append-space-toggled(bool);
+
+    // ── Callbacks: Quick Ask ───────────────────────────────
+    callback ask-enabled-toggled(bool);
+    callback ask-hotkey-badge-clicked();
+    callback ask-polza-provider-changed(string);
+    callback ask-refresh-models();
+    callback ask-search-changed(string);
+    callback ask-model-selected(string);
+    callback ask-reasoning-toggled(bool);
+    callback ask-edit-custom-clicked();
+    callback ask-custom-submitted(string);
+    callback ask-custom-escaped();
+    callback ask-custom-blurred(string);
+    callback ask-web-search-toggled(bool);
+
+    // ── Callbacks: Select&Edit ─────────────────────────────
+    callback select-enabled-toggled(bool);
+    callback select-hotkey-badge-clicked();
+    callback select-polza-provider-changed(string);
+    callback select-refresh-models();
+    callback select-search-changed(string);
+    callback select-model-selected(string);
+    callback select-nothink-toggled(bool);
+    callback select-test-nothink();
+
+    // ── Callbacks: History ─────────────────────────────────
+    callback history-open-folder();
+    callback history-upload-clicked();
+    callback history-copy-entry-text(string, bool);
+    callback history-postprocess-entry(string);
+    callback history-delete-entry(string);
+    callback history-toggle-audio(string);
+    callback history-seek-audio(string, float);
+
+    // ── Callbacks: Settings modal ──────────────────────────
+    callback settings-closed();
+    callback settings-tab-changed(int);
+    callback settings-autostart-toggled(bool);
+    callback settings-language-changed(int);
+    callback settings-post-process-assistants-toggled(bool);
+    callback settings-open-setup-clicked();
+    callback settings-developer-mode-toggled(bool);
+    callback api-key-edited(string, string);
+    callback api-key-committed(string, string);
+    callback start-record-hotkey(string);
+    callback recording-mode-changed(int);
+    callback log-level-changed(int);
+    callback log-search-changed(string);
+    callback log-copy-clicked();
+    callback log-clear-clicked();
+    callback log-jump-to-latest();
+
+    // ── Callbacks: Setup wizard ────────────────────────────
+    callback setup-skip-clicked();
+    callback setup-back-clicked();
+    callback setup-next-clicked();
+    callback setup-language-picked(int);
+    callback setup-engine-picked(string);
+    callback setup-local-model-picked(string);
+    callback setup-local-model-download(string);
+    callback setup-api-key-edited(string);
+    callback setup-api-key-committed(string);
+    callback setup-get-key-clicked();
+    callback setup-record-hotkey-clicked();
+    callback setup-autostart-toggled(bool);
+
+    // ── Callbacks: Dropdown popup ──────────────────────────
+    callback open-dropdown(string, length, length, length, length);
+    callback dropdown-picked(string, string);
+    callback dropdown-dismissed();
+
+    public function scroll-logs-to-bottom() {
+        settings-modal.scroll-logs-to-bottom();
+    }
+
+    public function scroll-content-top() {
+        content-flick.content-y = 0px;
+    }
+
+    // ── Layer 1: App Shell (#app-body) ─────────────────────
+    HorizontalLayout {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+
+        // Sidebar (#sidebar)
+        Rectangle {
+            width: root.sidebar-w;
+            background: Theme.surface-sidebar;
+
+            TouchArea {
+                pointer-event(ev) => {
+                    if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
+                        root.start-drag();
+                    }
+                }
+            }
+
+            VerticalLayout {
+                padding-top: 22px;
+                padding-bottom: 12px;
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 0px;
+
+                // Brand header: logo + "Typr" (Source Serif 4) + version
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-bottom: 12px;
+                    spacing: 10px;
+
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            source: @image-url("assets/logo.svg");
+                            width: 30px;
+                            height: 30px;
+                        }
+                    }
+
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "Typr";
+                        font-family: "Source Serif 4";
+                        font-size: 24px;
+                        font-weight: 400;
+                        letter-spacing: -0.2px;
+                        color: Theme.text-primary;
+                        vertical-alignment: center;
+                    }
+
+                    if root.app-version != "": Text {
+                        text: root.app-version;
+                        font-size: 11px;
+                        color: Theme.text-faint;
+                        vertical-alignment: bottom;
+                    }
+                }
+
+                // Status indicator pill
+                StatusPill {
+                    state: root.status-state;
+                    label: root.status-label;
+                    detail: root.status-detail;
+                }
+
+                Rectangle { height: 10px; }
+
+                // Primary section navigation
+                VerticalLayout {
+                    spacing: 2px;
+
+                    SidebarNavButton {
+                        label: Strings.nav-general;
+                        icon-source: @image-url("icons/sliders-horizontal.svg");
+                        active: root.active-section == 0;
+                        clicked => {
+                            root.active-section = 0;
+                            root.scroll-content-top();
+                            root.section-changed(0);
+                        }
+                    }
+                    SidebarNavButton {
+                        label: Strings.nav-engine;
+                        icon-source: @image-url("icons/audio-lines.svg");
+                        active: root.active-section == 1;
+                        clicked => {
+                            root.active-section = 1;
+                            root.scroll-content-top();
+                            root.section-changed(1);
+                        }
+                    }
+                    SidebarNavButton {
+                        label: Strings.nav-postprocess;
+                        icon-source: @image-url("icons/sparkles.svg");
+                        active: root.active-section == 2;
+                        clicked => {
+                            root.active-section = 2;
+                            root.scroll-content-top();
+                            root.section-changed(2);
+                        }
+                    }
+                    SidebarNavButton {
+                        label: Strings.nav-ask;
+                        icon-source: @image-url("icons/message-circle-question-mark.svg");
+                        active: root.active-section == 3;
+                        clicked => {
+                            root.active-section = 3;
+                            root.scroll-content-top();
+                            root.section-changed(3);
+                        }
+                    }
+                    SidebarNavButton {
+                        label: Strings.nav-selectedit;
+                        icon-source: @image-url("icons/pen-line.svg");
+                        active: root.active-section == 4;
+                        clicked => {
+                            root.active-section = 4;
+                            root.scroll-content-top();
+                            root.section-changed(4);
+                        }
+                    }
+                    SidebarNavButton {
+                        label: Strings.nav-history;
+                        icon-source: @image-url("icons/history.svg");
+                        active: root.active-section == 5;
+                        clicked => {
+                            root.active-section = 5;
+                            root.scroll-content-top();
+                            root.section-changed(5);
+                        }
+                    }
+                }
+
+                Rectangle { vertical-stretch: 1; }
+
+                // Sidebar footer: optional update notification + Settings button
+                VerticalLayout {
+                    spacing: 4px;
+
+                    if root.update-badge-text != "": upd-ta := TouchArea {
+                        height: 28px;
+                        mouse-cursor: pointer;
+                        clicked => { root.open-update-clicked(); }
+
+                        Rectangle {
+                            border-radius: 7px;
+                            background: upd-ta.has-hover ? Theme.accent-soft : Theme.accent-subtle;
+                            border-width: 1px;
+                            border-color: Theme.accent-border;
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                Text {
+                                    text: root.update-badge-text;
+                                    font-size: 12px;
+                                    font-weight: 500;
+                                    color: Theme.accent-light;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+
+                    SidebarNavButton {
+                        label: Strings.nav-settings;
+                        icon-source: @image-url("icons/settings.svg");
+                        active: root.settings-open;
+                        badge-count: root.unseen-errors;
+                        clicked => { root.open-settings-clicked(); }
+                    }
+                }
+            }
+
+            // Right hairline separator
+            Rectangle {
+                x: parent.width - 1px;
+                width: 1px;
+                height: 100%;
+                background: Theme.border;
+            }
+        }
+
+        // Main column (#main)
+        VerticalLayout {
+            horizontal-stretch: 1;
+
+            // Frameless top drag strip (.titlebar)
+            Rectangle {
+                height: 32px;
+
+                TouchArea {
+                    pointer-event(ev) => {
+                        if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
+                            root.start-drag();
+                        }
+                    }
+                }
+
+                // Bottom hairline fades in when content is scrolled
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    width: 100%;
+                    background: content-flick.content-y < -1px ? Theme.border : transparent;
+                }
+            }
+
+            // Scrollable page body (#content)
+            content-flick := Flickable {
+                vertical-stretch: 1;
+                content-width: root.main-w;
+                content-height: page-outer.preferred-height;
+
+                page-outer := VerticalLayout {
+                    x: 0px;
+                    y: 0px;
+                    width: root.main-w;
+                    padding-top: 4px;
+                    padding-bottom: root.width < 820px ? 28px : 36px;
+                    padding-left: root.content-pad-x;
+                    padding-right: root.content-pad-x;
+                    alignment: start;
+
+                    // Centered max-width 720px page container
+                    HorizontalLayout {
+                        alignment: center;
+
+                        VerticalLayout {
+                            width: root.page-w;
+
+                            if root.active-section == 0: BasicsPage {
+                                mic-label: root.mic-label;
+                                mic-dropdown-open: root.active-dropdown-id == "mic";
+                                show-indicator <=> root.basics-show-indicator;
+                                indicator-position: root.basics-indicator-position;
+                                sounds <=> root.basics-sounds;
+                                save-chat <=> root.basics-save-chat;
+                                ignore-fullscreen <=> root.basics-ignore-fullscreen;
+                                check-updates <=> root.basics-check-updates;
+                                updates-hint: root.basics-updates-hint;
+                                updates-note-accent: root.basics-updates-note-accent;
+                                updates-action-text: root.basics-updates-action-text;
+                                updates-checking: root.basics-updates-checking;
+                                update-ready-to-download: root.basics-update-ready-to-download;
+
+                                open-mic-dropdown(x, y, w, h) => { root.open-dropdown("mic", x, y, w, h); }
+                                indicator-toggled(v) => { root.basics-indicator-toggled(v); }
+                                indicator-position-changed(i) => { root.basics-indicator-position-changed(i); }
+                                sounds-toggled(v) => { root.basics-sounds-toggled(v); }
+                                save-chat-toggled(v) => { root.basics-save-chat-toggled(v); }
+                                fullscreen-toggled(v) => { root.basics-fullscreen-toggled(v); }
+                                updates-action-clicked => { root.basics-updates-action-clicked(); }
+                                updates-toggled(v) => { root.basics-updates-toggled(v); }
+                            }
+
+                            if root.active-section == 1: EnginePage {
+                                engine-index: root.engine-index;
+                                local-supported: root.local-supported;
+                                local-runtime-message: root.local-runtime-message;
+                                local-runtime-action: root.local-runtime-action;
+                                local-models: root.local-models;
+                                local-backend-index: root.local-backend-index;
+                                vulkan-available: root.vulkan-available;
+                                local-fallback-reason: root.local-fallback-reason;
+                                local-unload-label: root.local-unload-label;
+                                unload-dropdown-open: root.active-dropdown-id == "engine-unload";
+                                groq-model-label: root.groq-model-label;
+                                groq-dropdown-open: root.active-dropdown-id == "engine-groq";
+                                assemblyai-model-label: root.assemblyai-model-label;
+                                assemblyai-dropdown-open: root.active-dropdown-id == "engine-assemblyai";
+                                polza-model <=> root.engine-polza-model;
+                                polza-provider <=> root.engine-polza-provider;
+                                recognition-lang-label: root.recognition-lang-label;
+                                rec-lang-dropdown-open: root.active-dropdown-id == "engine-rec-lang";
+                                fallback-local <=> root.engine-fallback-local;
+
+                                engine-changed(i) => { root.engine-changed(i); }
+                                download-runtime => { root.local-download-runtime(); }
+                                download-model(id) => { root.local-download-model(id); }
+                                cancel-download(id) => { root.local-cancel-download(id); }
+                                make-model-default(id) => { root.local-make-model-default(id); }
+                                delete-model-clicked(id) => { root.local-delete-model(id); }
+                                backend-changed(i) => { root.local-backend-changed(i); }
+                                open-unload-dropdown(x, y, w, h) => { root.open-dropdown("engine-unload", x, y, w, h); }
+                                open-groq-dropdown(x, y, w, h) => { root.open-dropdown("engine-groq", x, y, w, h); }
+                                open-assemblyai-dropdown(x, y, w, h) => { root.open-dropdown("engine-assemblyai", x, y, w, h); }
+                                polza-changed(m, p) => { root.engine-polza-changed(m, p); }
+                                open-rec-lang-dropdown(x, y, w, h) => { root.open-dropdown("engine-rec-lang", x, y, w, h); }
+                                fallback-toggled(v) => { root.engine-fallback-toggled(v); }
+                            }
+
+                            if root.active-section == 2: PostProcessPage {
+                                enabled <=> root.post-enabled;
+                                translate <=> root.post-translate;
+                                lang-cols: root.width < 820px ? 3 : 4;
+                                translate-languages: root.post-translate-languages;
+                                provider: root.post-provider;
+                                provider-label: root.post-provider-label;
+                                provider-dropdown-open: root.active-dropdown-id == "post-provider";
+                                polza-provider <=> root.post-polza-provider;
+                                model-id: root.post-model-id;
+                                model-current-label: root.post-model-current-label;
+                                model-search <=> root.post-model-search;
+                                model-options: root.post-model-options;
+                                model-status: root.post-model-status;
+                                model-status-error: root.post-model-status-error;
+                                model-loading: root.post-model-loading;
+                                preset-index: root.post-preset-index;
+                                preset-hint: root.post-preset-hint;
+                                custom-prompt <=> root.post-custom-prompt;
+                                nothink-enabled <=> root.post-nothink-enabled;
+                                nothink-mode-label: root.post-nothink-mode-label;
+                                nothink-dropdown-open: root.active-dropdown-id == "post-nothink";
+                                nothink-test-target: root.post-nothink-test-target;
+                                nothink-testing: root.post-nothink-testing;
+                                nothink-test-result: root.post-nothink-test-result;
+                                nothink-test-outcome: root.post-nothink-test-outcome;
+                                append-space <=> root.post-append-space;
+
+                                enabled-toggled(v) => { root.post-enabled-toggled(v); }
+                                translate-toggled(v) => { root.post-translate-toggled(v); }
+                                translate-language-picked(code) => { root.post-translate-language-picked(code); }
+                                open-provider-dropdown(x, y, w, h) => { root.open-dropdown("post-provider", x, y, w, h); }
+                                polza-provider-changed(p) => { root.post-polza-provider-changed(p); }
+                                refresh-models => { root.post-refresh-models(); }
+                                search-changed(q) => { root.post-search-changed(q); }
+                                model-selected(id) => { root.post-model-selected(id); }
+                                preset-changed(i) => { root.post-preset-changed(i); }
+                                custom-prompt-edited(v) => { root.post-custom-prompt-edited(v); }
+                                custom-prompt-blurred(v) => { root.post-custom-prompt-blurred(v); }
+                                nothink-toggled(v) => { root.post-nothink-toggled(v); }
+                                open-nothink-dropdown(x, y, w, h) => { root.open-dropdown("post-nothink", x, y, w, h); }
+                                test-nothink => { root.post-test-nothink(); }
+                                append-space-toggled(v) => { root.post-append-space-toggled(v); }
+                            }
+
+                            if root.active-section == 3: QuickAskPage {
+                                enabled <=> root.ask-enabled;
+                                enabled-hint: root.ask-enabled-hint;
+                                enabled-hint-after: root.ask-enabled-hint-after;
+                                ask-hotkey-display: root.ask-hotkey-display;
+                                provider: root.ask-provider;
+                                provider-label: root.ask-provider-label;
+                                provider-dropdown-open: root.active-dropdown-id == "ask-provider";
+                                polza-provider <=> root.ask-polza-provider;
+                                model-id: root.ask-model-id;
+                                model-current-label: root.ask-model-current-label;
+                                model-search <=> root.ask-model-search;
+                                model-options: root.ask-model-options;
+                                model-status: root.ask-model-status;
+                                model-status-error: root.ask-model-status-error;
+                                model-loading: root.ask-model-loading;
+                                reasoning-enabled <=> root.ask-reasoning-enabled;
+                                reasoning-mode: root.ask-reasoning-mode;
+                                reasoning-mode-label: root.ask-reasoning-mode-label;
+                                reasoning-dropdown-open: root.active-dropdown-id == "ask-reasoning";
+                                editing-reasoning-custom: root.ask-editing-reasoning-custom;
+                                reasoning-custom-draft <=> root.ask-reasoning-custom-draft;
+                                web-search <=> root.ask-web-search;
+
+                                enabled-toggled(v) => { root.ask-enabled-toggled(v); }
+                                hotkey-badge-clicked => { root.ask-hotkey-badge-clicked(); }
+                                open-provider-dropdown(x, y, w, h) => { root.open-dropdown("ask-provider", x, y, w, h); }
+                                polza-provider-changed(p) => { root.ask-polza-provider-changed(p); }
+                                refresh-models => { root.ask-refresh-models(); }
+                                search-changed(q) => { root.ask-search-changed(q); }
+                                model-selected(id) => { root.ask-model-selected(id); }
+                                reasoning-toggled(v) => { root.ask-reasoning-toggled(v); }
+                                open-reasoning-dropdown(x, y, w, h) => { root.open-dropdown("ask-reasoning", x, y, w, h); }
+                                edit-custom-clicked => { root.ask-edit-custom-clicked(); }
+                                custom-submitted(v) => { root.ask-custom-submitted(v); }
+                                custom-escaped => { root.ask-custom-escaped(); }
+                                custom-blurred(v) => { root.ask-custom-blurred(v); }
+                                web-search-toggled(v) => { root.ask-web-search-toggled(v); }
+                            }
+
+                            if root.active-section == 4: SelectEditPage {
+                                enabled <=> root.select-enabled;
+                                enabled-hint: root.select-enabled-hint;
+                                enabled-hint-after: root.select-enabled-hint-after;
+                                hotkey-display: root.select-edit-hotkey-display;
+                                provider: root.select-provider;
+                                provider-label: root.select-provider-label;
+                                provider-dropdown-open: root.active-dropdown-id == "select-provider";
+                                polza-provider <=> root.select-polza-provider;
+                                model-id: root.select-model-id;
+                                model-current-label: root.select-model-current-label;
+                                model-search <=> root.select-model-search;
+                                model-options: root.select-model-options;
+                                model-status: root.select-model-status;
+                                model-status-error: root.select-model-status-error;
+                                model-loading: root.select-model-loading;
+                                nothink-enabled <=> root.select-nothink-enabled;
+                                nothink-mode-label: root.select-nothink-mode-label;
+                                nothink-dropdown-open: root.active-dropdown-id == "select-nothink";
+                                nothink-test-target: root.select-nothink-test-target;
+                                nothink-testing: root.select-nothink-testing;
+                                nothink-test-result: root.select-nothink-test-result;
+                                nothink-test-outcome: root.select-nothink-test-outcome;
+
+                                enabled-toggled(v) => { root.select-enabled-toggled(v); }
+                                hotkey-badge-clicked => { root.select-hotkey-badge-clicked(); }
+                                open-provider-dropdown(x, y, w, h) => { root.open-dropdown("select-provider", x, y, w, h); }
+                                polza-provider-changed(p) => { root.select-polza-provider-changed(p); }
+                                refresh-models => { root.select-refresh-models(); }
+                                search-changed(q) => { root.select-search-changed(q); }
+                                model-selected(id) => { root.select-model-selected(id); }
+                                nothink-toggled(v) => { root.select-nothink-toggled(v); }
+                                open-nothink-dropdown(x, y, w, h) => { root.open-dropdown("select-nothink", x, y, w, h); }
+                                test-nothink => { root.select-test-nothink(); }
+                            }
+
+                            if root.active-section == 5: HistoryPage {
+                                limit-label: root.history-limit-label;
+                                limit-dropdown-open: root.active-dropdown-id == "history-limit";
+                                upload-label: root.history-upload-label;
+                                uploading: root.history-uploading;
+                                status-text: root.history-status-text;
+                                status-error: root.history-status-error;
+                                entries: root.history-entries;
+
+                                open-folder => { root.history-open-folder(); }
+                                open-limit-dropdown(x, y, w, h) => { root.open-dropdown("history-limit", x, y, w, h); }
+                                upload-clicked => { root.history-upload-clicked(); }
+                                copy-entry-text(id, proc) => { root.history-copy-entry-text(id, proc); }
+                                postprocess-entry(id) => { root.history-postprocess-entry(id); }
+                                delete-entry(id) => { root.history-delete-entry(id); }
+                                toggle-audio(id) => { root.history-toggle-audio(id); }
+                                seek-audio(id, ratio) => { root.history-seek-audio(id, ratio); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── Layer 2: Settings Modal (#settings-modal) ──────────
+    settings-modal := SettingsModal {
+        width: 100%;
+        height: 100%;
+        open: root.settings-open;
+        active-tab <=> root.settings-active-tab;
+        dev-mode: root.settings-developer-mode;
+        unseen-errors: root.unseen-errors;
+        autostart <=> root.settings-autostart;
+        language-index: root.language-index;
+        post-process-assistants <=> root.settings-post-process-assistants;
+        developer-mode <=> root.settings-developer-mode;
+        provider-keys: root.provider-keys;
+        search-keys: root.search-keys;
+        hotkey-display: root.hotkey-display;
+        ask-hotkey-display: root.ask-hotkey-display;
+        select-edit-hotkey-display: root.select-edit-hotkey-display;
+        recording-slot: root.recording-hotkey-slot;
+        dictation-hint: root.dictation-hotkey-hint;
+        dictation-hint-error: root.dictation-hotkey-hint-error;
+        ask-hint: root.ask-hotkey-hint;
+        ask-hint-error: root.ask-hotkey-hint-error;
+        select-edit-hint: root.select-edit-hotkey-hint;
+        select-edit-hint-error: root.select-edit-hotkey-hint-error;
+        recording-mode-index: root.recording-mode-index;
+        log-level-index: root.log-level-index;
+        log-count-all: root.log-count-all;
+        log-count-error: root.log-count-error;
+        log-count-warn: root.log-count-warn;
+        log-count-info: root.log-count-info;
+        log-count-debug: root.log-count-debug;
+        log-error-count: root.log-error-count;
+        log-search <=> root.log-search;
+        log-copy-label: root.log-copy-label;
+        log-items: root.log-items;
+        total-log-count: root.total-log-count;
+        log-at-bottom <=> root.log-at-bottom;
+
+        close-requested => {
+            root.settings-open = false;
+            root.settings-closed();
+        }
+        start-drag => { root.start-drag(); }
+        tab-changed(i) => { root.settings-tab-changed(i); }
+        autostart-toggled(v) => { root.settings-autostart-toggled(v); }
+        language-changed(i) => { root.settings-language-changed(i); }
+        post-process-assistants-toggled(v) => { root.settings-post-process-assistants-toggled(v); }
+        open-setup-clicked => { root.settings-open-setup-clicked(); }
+        developer-mode-toggled(v) => { root.settings-developer-mode-toggled(v); }
+        api-key-edited(id, v) => { root.api-key-edited(id, v); }
+        api-key-committed(id, v) => { root.api-key-committed(id, v); }
+        start-record-hotkey(slot) => { root.start-record-hotkey(slot); }
+        recording-mode-changed(i) => { root.recording-mode-changed(i); }
+        log-level-changed(i) => { root.log-level-changed(i); }
+        log-search-changed(v) => { root.log-search-changed(v); }
+        log-copy-clicked => { root.log-copy-clicked(); }
+        log-clear-clicked => { root.log-clear-clicked(); }
+        log-jump-to-latest => { root.log-jump-to-latest(); }
+    }
+
+    // ── Layer 3: First-run Setup Wizard (#setup) ───────────
+    SetupOverlay {
+        width: 100%;
+        height: 100%;
+        open: root.setup-open;
+        step: root.setup-step;
+        step-text: root.setup-step-text;
+        language-index: root.language-index;
+        selected-engine: root.setup-selected-engine;
+        recommended-engine: root.setup-recommended-engine;
+        local-supported: root.local-supported;
+        local-cpu-only: root.setup-local-cpu-only;
+        local-models: root.setup-local-models;
+        key-title: root.setup-key-title;
+        key-text: root.setup-key-text;
+        engine-api-key <=> root.setup-engine-api-key;
+        key-placeholder: root.setup-key-placeholder;
+        groq-model-label: root.groq-model-label;
+        groq-dropdown-open: root.active-dropdown-id == "setup-groq";
+        assemblyai-model-label: root.assemblyai-model-label;
+        assemblyai-dropdown-open: root.active-dropdown-id == "setup-assemblyai";
+        recognition-lang-label: root.recognition-lang-label;
+        rec-lang-dropdown-open: root.active-dropdown-id == "setup-rec-lang";
+        done-text: root.setup-done-text;
+        hotkey-display: root.hotkey-display;
+        recording-hotkey: root.setup-recording-hotkey;
+        hotkey-hint: root.setup-hotkey-hint;
+        hotkey-hint-error: root.setup-hotkey-hint-error;
+        recording-mode-index: root.recording-mode-index;
+        autostart <=> root.settings-autostart;
+        check-updates <=> root.basics-check-updates;
+
+        start-drag => { root.start-drag(); }
+        skip-clicked => { root.setup-skip-clicked(); }
+        back-clicked => { root.setup-back-clicked(); }
+        next-clicked => { root.setup-next-clicked(); }
+        language-picked(i) => { root.setup-language-picked(i); }
+        engine-picked(eng) => { root.setup-engine-picked(eng); }
+        local-model-picked(id) => { root.setup-local-model-picked(id); }
+        local-model-download(id) => { root.setup-local-model-download(id); }
+        api-key-edited(v) => { root.setup-api-key-edited(v); }
+        api-key-committed(v) => { root.setup-api-key-committed(v); }
+        get-key-clicked => { root.setup-get-key-clicked(); }
+        open-groq-dropdown(x, y, w, h) => { root.open-dropdown("setup-groq", x, y, w, h); }
+        open-assemblyai-dropdown(x, y, w, h) => { root.open-dropdown("setup-assemblyai", x, y, w, h); }
+        open-rec-lang-dropdown(x, y, w, h) => { root.open-dropdown("setup-rec-lang", x, y, w, h); }
+        record-hotkey-clicked => { root.setup-record-hotkey-clicked(); }
+        recording-mode-changed(i) => { root.recording-mode-changed(i); }
+        autostart-toggled(v) => { root.setup-autostart-toggled(v); }
+        updates-toggled(v) => { root.basics-updates-toggled(v); }
+    }
+
+    // ── Layer 4: Floating Dropdown Menu Popup ──────────────
+    DropdownPopup {
+        width: 100%;
+        height: 100%;
+        open: root.active-dropdown-id != "";
+        selected-id: root.dropdown-selected-id;
+        items: root.dropdown-items;
+        anchor-x: root.dropdown-anchor-x;
+        anchor-y: root.dropdown-anchor-y;
+        anchor-w: root.dropdown-anchor-w;
+        anchor-h: root.dropdown-anchor-h;
+        picked(id) => { root.dropdown-picked(root.active-dropdown-id, id); }
+        dismissed => {
+            root.active-dropdown-id = "";
+            root.dropdown-dismissed();
+        }
+    }
+
+    // ── Layer 5: Frameless Window Controls (.window-controls) ──
+    HorizontalLayout {
+        x: root.width - 76px;
+        y: 4px;
+        width: 72px;
+        height: 28px;
+        spacing: 0px;
+
+        min-btn := TouchArea {
+            width: 36px;
+            height: 28px;
+            mouse-cursor: pointer;
+            clicked => { root.minimize-window(); }
+
+            Rectangle {
+                border-radius: 6px;
+                background: min-btn.has-hover ? Theme.active-fill : transparent;
+                Image {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    source: @image-url("icons/minus.svg");
+                    width: 16px;
+                    height: 16px;
+                    colorize: min-btn.has-hover ? Theme.text-primary : Theme.text-muted;
+                }
+            }
+        }
+
+        close-btn := TouchArea {
+            width: 36px;
+            height: 28px;
+            mouse-cursor: pointer;
+            clicked => { root.close-window(); }
+
+            Rectangle {
+                border-radius: 6px;
+                background: close-btn.has-hover ? #e5534b33 : transparent;
+                Image {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    source: @image-url("icons/x.svg");
+                    width: 16px;
+                    height: 16px;
+                    colorize: close-btn.has-hover ? Theme.text-primary : Theme.text-muted;
+                }
+            }
+        }
+    }
+}

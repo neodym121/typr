@@ -1,38 +1,35 @@
-//! Native Win32 + Slint main window host (`MainShell` in Stage 3; full UI pages
-//! arrive in Stage 4 and wire into `main.rs` in Stage 5).
+//! Native Win32 + Slint main window host (`ui/main.slint`).
 //!
 //! Spawns a dedicated `typr-main-window` thread when opened, and destroys the
 //! thread, Slint context, HWND, HICONs, WaitableTimer, and bitmap surface
 //! completely on close so Typr uses 0% UI CPU and minimal memory while idling.
 
 pub mod audio_player;
+pub mod controller;
 pub mod file_dialog;
 pub mod platform;
+pub mod strings;
 
-mod ui {
+pub mod ui {
     include!(concat!(env!("OUT_DIR"), "/main_ui.rs"));
 }
 
-#[derive(Debug)]
 pub enum WindowCommand {
     Focus,
     Close,
-    PickAudioFile {
-        language: String,
-        reply: std::sync::mpsc::SyncSender<Option<std::path::PathBuf>>,
-    },
+    Run(Box<dyn FnOnce(&mut controller::Controller) + Send>),
 }
 
 #[cfg(target_os = "windows")]
 mod host {
-    use std::path::PathBuf;
     use std::sync::mpsc::{self, Sender};
     use std::sync::Mutex;
     use std::thread::JoinHandle;
 
     use slint::ComponentHandle;
 
-    use super::{file_dialog, platform, ui, WindowCommand};
+    use super::{controller, platform, ui, WindowCommand};
+    use crate::app_ops;
 
     struct ActiveThread {
         commands: Sender<WindowCommand>,
@@ -54,7 +51,7 @@ mod host {
             .is_some_and(|t| !t.closing)
     }
 
-    /// Opens the main window shell, or focuses it if already open.
+    /// Opens the main window, or focuses it if already open.
     pub fn open_shell() -> Result<(), String> {
         open_shell_inner(true)
     }
@@ -107,12 +104,12 @@ mod host {
                     return;
                 }
 
-                let Ok(component) = ui::MainShell::new() else {
-                    let _ = ready_tx.send(Err("Failed to build Slint MainShell".to_string()));
+                let Ok(component) = ui::MainWindow::new() else {
+                    let _ = ready_tx.send(Err("Failed to build Slint MainWindow".to_string()));
                     return;
                 };
                 let Some(win) = platform::current() else {
-                    let _ = ready_tx.send(Err("Slint MainShell window adapter missing".to_string()));
+                    let _ = ready_tx.send(Err("Slint MainWindow window adapter missing".to_string()));
                     return;
                 };
                 if let Err(e) = win.open() {
@@ -133,18 +130,25 @@ mod host {
                     move || win.close()
                 });
 
+                let tid = unsafe { GetCurrentThreadId() };
+                component.window().on_close_requested(move || {
+                    mark_closing(tid);
+                    slint::CloseRequestResponse::HideWindow
+                });
+
+                let Some(core) = app_ops::global_app() else {
+                    let _ = ready_tx.send(Err("Backend is not initialized".to_string()));
+                    platform::cleanup_class();
+                    return;
+                };
+                let mut controller = controller::Controller::new(core, component.clone_strong(), win.clone());
+
                 if show_window {
                     win.show_and_focus();
                 } else {
                     slint::platform::update_timers_and_animations();
                     win.render_sync_paint();
                 }
-
-                let tid = unsafe { GetCurrentThreadId() };
-                component.window().on_close_requested(move || {
-                    mark_closing(tid);
-                    slint::CloseRequestResponse::HideWindow
-                });
 
                 let _ = ready_tx.send(Ok(tid));
 
@@ -154,12 +158,11 @@ mod host {
                         mark_closing(tid);
                         win.close();
                     }
-                    WindowCommand::PickAudioFile { language, reply } => {
-                        let picked = file_dialog::pick_audio_file(win.hwnd_raw(), &language);
-                        let _ = reply.send(picked);
-                    }
+                    WindowCommand::Run(task) => task(&mut controller),
                 });
 
+                controller.shutdown();
+                drop(controller);
                 drop(component);
                 platform::cleanup_class();
                 let mut guard = ACTIVE.lock().unwrap_or_else(|p| p.into_inner());
@@ -201,29 +204,16 @@ mod host {
         }
     }
 
-    /// Opens the modal file picker on the main window thread when open (so
-    /// modality and STA COM are on the owning thread), else ownerless.
-    pub fn pick_audio_file(language: &str) -> Option<PathBuf> {
-        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        let sent = {
-            let guard = ACTIVE.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(active) = guard.as_ref().filter(|t| !t.closing) {
-                send_inner(
-                    active,
-                    WindowCommand::PickAudioFile {
-                        language: language.to_string(),
-                        reply: reply_tx,
-                    },
-                )
-            } else {
-                false
-            }
+    /// Runs `task` on the UI thread with the controller if the window is open.
+    pub fn post<F>(task: F) -> bool
+    where
+        F: FnOnce(&mut controller::Controller) + Send + 'static,
+    {
+        let guard = ACTIVE.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(active) = guard.as_ref().filter(|t| !t.closing) else {
+            return false;
         };
-        if sent {
-            reply_rx.recv().ok().flatten()
-        } else {
-            file_dialog::pick_audio_file(None, language)
-        }
+        send_inner(active, WindowCommand::Run(Box::new(task)))
     }
 
     fn mark_closing(tid: u32) {
@@ -248,7 +238,7 @@ mod host {
 
 #[cfg(not(target_os = "windows"))]
 mod host {
-    use std::path::PathBuf;
+    use super::controller;
 
     pub fn is_open() -> bool {
         false
@@ -260,32 +250,38 @@ mod host {
 
     pub fn close_shell() {}
 
-    pub fn pick_audio_file(_language: &str) -> Option<PathBuf> {
-        None
+    pub fn post<F>(_task: F) -> bool
+    where
+        F: FnOnce(&mut controller::Controller) + Send + 'static,
+    {
+        false
     }
 }
 
-pub use host::{close_shell, is_open, open_shell, pick_audio_file};
+pub use host::{close_shell, is_open, open_shell, post};
 
 #[cfg(all(test, target_os = "windows"))]
 mod tests {
     use super::*;
 
-    /// Compiles and renders `MainShell` offscreen via `NativeMainWindow` to
+    use slint::{ComponentHandle, ModelRc, VecModel};
+    use std::rc::Rc;
+
+    /// Compiles and renders `MainWindow` offscreen via `NativeMainWindow` to
     /// prove that embedded `.ttf` fonts (`Inter`, `Source Serif 4`), SVG brand
     /// logo, Lucide icons, and Twemoji flags load and paint cleanly.
     #[test]
-    fn main_shell_renders_custom_fonts_and_svgs_offscreen() {
+    fn main_window_renders_custom_fonts_and_svgs_offscreen() {
         let rendered = std::thread::spawn(|| {
             platform::install().expect("install MainPlatform");
-            let shell = ui::MainShell::new().expect("create MainShell");
+            let window = ui::MainWindow::new().expect("create MainWindow");
             let win = platform::current().expect("current NativeMainWindow");
             win.open().expect("open NativeMainWindow offscreen");
             slint::platform::update_timers_and_animations();
             win.render_sync_paint();
             let snap = win.snapshot_rgba().expect("snapshot pixels");
             win.close_immediately();
-            drop(shell);
+            drop(window);
             platform::cleanup_class();
             snap
         })
@@ -301,11 +297,240 @@ mod tests {
         assert!(distinct_non_bg > 1000, "expected rendered sidebar, typography, and SVG pixels");
     }
 
+    /// Walks all 6 main pages (Basics, Engine Local/Cloud, Post-processing w/ 11
+    /// flags, Quick Ask, Select&Edit, History), all 4 Settings tabs, all 4 Setup
+    /// steps, floating `DropdownPopup`, and Cyrillic localization (`ru`) offscreen.
+    #[test]
+    fn main_window_renders_all_pages_overlays_and_ru_locale_offscreen() {
+        let snapshots = std::thread::spawn(|| {
+            platform::install().expect("install MainPlatform");
+            let w = ui::MainWindow::new().expect("create MainWindow");
+            let win = platform::current().expect("current NativeMainWindow");
+            win.open().expect("open NativeMainWindow offscreen");
+
+            w.set_app_version("3.8.2".into());
+            w.set_status_state("ready".into());
+            w.set_status_label("Готов".into());
+            w.set_update_badge_text("Доступна v3.9".into());
+            w.set_unseen_errors(2);
+
+            w.set_local_models(ModelRc::from(Rc::new(VecModel::from(vec![
+                ui::LocalModelItem {
+                    id: "parakeet-ultra".into(),
+                    name: "Parakeet Ultra".into(),
+                    badge: "Recommended".into(),
+                    is_default: true,
+                    about: "Fast and accurate".into(),
+                    meta: "25 languages · 0.5 GB".into(),
+                    installed: true,
+                    downloading: false,
+                    installing: false,
+                    indeterminate: false,
+                    progress: 0.0,
+                    progress_text: "".into(),
+                    confirming_delete: false,
+                    error: "".into(),
+                },
+            ]))));
+
+            let langs: Vec<ui::TranslateLanguageItem> = ["en", "ru", "uk", "es", "fr", "de", "zh", "ja", "hi", "he", "fa"]
+                .iter()
+                .map(|code| ui::TranslateLanguageItem {
+                    code: (*code).into(),
+                    name: (*code).to_uppercase().into(),
+                    flag: slint::Image::default(),
+                    selected: *code == "ru",
+                })
+                .collect();
+            w.set_post_translate(true);
+            w.set_post_translate_languages(ModelRc::from(Rc::new(VecModel::from(langs))));
+            w.set_post_model_options(ModelRc::from(Rc::new(VecModel::from(vec![
+                ui::ModelOption {
+                    id: "gemini-2.5-flash".into(),
+                    name: "Gemini 2.5 Flash".into(),
+                    has_distinct_id: true,
+                },
+            ]))));
+            w.set_post_model_id("gemini-2.5-flash".into());
+            w.set_post_model_current_label("Gemini 2.5 Flash".into());
+
+            w.set_history_entries(ModelRc::from(Rc::new(VecModel::from(vec![
+                ui::HistoryItem {
+                    id: "1734200000000".into(),
+                    time_text: "14:22".into(),
+                    day_label: "Сегодня".into(),
+                    show_day_header: true,
+                    model: "Parakeet Ultra".into(),
+                    file_name: "sample.wav".into(),
+                    has_file: true,
+                    text: "Привет, это проверка нативного интерфейса Slint.".into(),
+                    has_processed: true,
+                    processed: "Привет! Это проверка нативного интерфейса Slint.".into(),
+                    processing: false,
+                    error: "".into(),
+                    copied_orig: false,
+                    copied_proc: false,
+                    has_audio: true,
+                    playing: false,
+                    audio_loading: false,
+                    audio_ready: true,
+                    audio_progress: 0.4,
+                    audio_time: "0:02 / 0:05".into(),
+                },
+            ]))));
+
+            w.set_provider_keys(ModelRc::from(Rc::new(VecModel::from(vec![
+                ui::ApiKeyItem {
+                    id: "groq".into(),
+                    name: "Groq".into(),
+                    hint: "Whisper & Llama".into(),
+                    placeholder: "gsk_...".into(),
+                    value: "".into(),
+                    is_search: false,
+                },
+            ]))));
+            w.set_search_keys(ModelRc::from(Rc::new(VecModel::from(vec![
+                ui::ApiKeyItem {
+                    id: "exa".into(),
+                    name: "Exa".into(),
+                    hint: "Web search".into(),
+                    placeholder: "exa_...".into(),
+                    value: "".into(),
+                    is_search: true,
+                },
+            ]))));
+            w.set_log_items(ModelRc::from(Rc::new(VecModel::from(vec![
+                ui::LogItem {
+                    time: "14:22:01".into(),
+                    level: "ERROR".into(),
+                    level_short: "ERR".into(),
+                    source: "recorder".into(),
+                    message: "Sample diagnostic log line".into(),
+                },
+            ]))));
+            w.set_total_log_count(1);
+
+            w.global::<ui::Strings<'_>>().set_lang("ru".into());
+
+            let mut frames = Vec::new();
+            let mut render_step = || {
+                slint::platform::update_timers_and_animations();
+                win.render_sync_paint();
+                let (_, _, rgba) = win.snapshot_rgba().expect("snapshot");
+                let changed = rgba
+                    .chunks_exact(4)
+                    .filter(|px| px[0] != 0x26 || px[1] != 0x26 || px[2] != 0x24)
+                    .count();
+                frames.push(changed);
+            };
+
+            // All 6 main pages (including Engine Local + Cloud subviews)
+            for section in 0..=5 {
+                w.set_active_section(section);
+                if section == 1 {
+                    w.set_engine_index(0);
+                    render_step();
+                    w.set_engine_index(1);
+                }
+                render_step();
+            }
+
+            // Settings modal across all 4 tabs (Developer tab visible)
+            w.set_settings_developer_mode(true);
+            w.set_settings_open(true);
+            for tab in 0..=3 {
+                w.set_settings_active_tab(tab);
+                render_step();
+            }
+            w.set_settings_open(false);
+
+            // Floating dropdown popup
+            w.set_dropdown_items(ModelRc::from(Rc::new(VecModel::from(vec![
+                ui::DropdownItem { id: "default".into(), label: "System default".into(), hint: "".into() },
+                ui::DropdownItem { id: "custom".into(), label: "Custom mic".into(), hint: "custom".into() },
+            ]))));
+            w.set_dropdown_selected_id("default".into());
+            w.set_active_dropdown_id("mic".into());
+            render_step();
+            w.set_active_dropdown_id("".into());
+
+            // Setup wizard across all 4 steps
+            w.set_setup_local_models(ModelRc::from(Rc::new(VecModel::from(vec![
+                ui::SetupModelItem {
+                    id: "parakeet-ultra".into(),
+                    name: "Parakeet Ultra".into(),
+                    badge: "Recommended".into(),
+                    about: "Runs offline".into(),
+                    meta: "25 languages · 0.5 GB".into(),
+                    selected: true,
+                    installed: false,
+                    downloading: true,
+                    installing: false,
+                    indeterminate: false,
+                    progress: 0.5,
+                    progress_text: "250 / 500 MB".into(),
+                    error: "".into(),
+                },
+            ]))));
+            w.set_setup_open(true);
+            for step in 0..=3 {
+                w.set_setup_step(step);
+                if step == 2 {
+                    w.set_setup_selected_engine("local".into());
+                    render_step();
+                    w.set_setup_selected_engine("groq".into());
+                }
+                render_step();
+            }
+
+            win.close_immediately();
+            drop(w);
+            platform::cleanup_class();
+            frames
+        })
+        .join()
+        .expect("offscreen matrix completed");
+
+        assert!(snapshots.len() >= 15);
+        for (i, non_bg_pixels) in snapshots.into_iter().enumerate() {
+            assert!(
+                non_bg_pixels > 1000,
+                "frame {} rendered too few non-background pixels ({})",
+                i,
+                non_bg_pixels
+            );
+        }
+    }
+
+    static TEST_APP: std::sync::OnceLock<crate::app::AppHandle> = std::sync::OnceLock::new();
+
+    fn ensure_test_app() {
+        let app = TEST_APP.get_or_init(|| {
+            use crate::local::{runtime::Paths, LocalEngine};
+            use crate::settings::Settings;
+            let dir = std::env::temp_dir().join(format!("typr-ctrl-test-{}", std::process::id()));
+            let _ = std::fs::create_dir_all(&dir);
+            let mut settings = Settings::default();
+            settings.setup_done = true;
+            settings.developer_mode = false;
+            let handle = crate::app::AppHandle::new(
+                settings,
+                dir.clone(),
+                LocalEngine::new(Paths::new(dir.join("local"))),
+            );
+            crate::app_ops::set_global_app(handle.clone());
+            crate::logger::attach_app(handle.clone());
+            handle
+        });
+        let _ = app;
+    }
+
     /// Pumps the full `typr-main-window` loop offscreen, closes via `WM_CLOSE`,
     /// verifies the thread exits cleanly (`is_open() == false`), and reopens a
     /// second instance cleanly (proving zero leaked `HICON`/class/thread locks).
     #[test]
-    fn main_shell_opens_pumps_closes_and_reopens() {
+    fn main_window_opens_pumps_closes_and_reopens() {
+        ensure_test_app();
         host::open_shell_inner(false).expect("first offscreen open");
         assert!(is_open());
         close_shell();

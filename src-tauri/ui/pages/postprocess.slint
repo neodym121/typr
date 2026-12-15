@@ -1,0 +1,291 @@
+// Post-processing page (#section-postprocess): enabled toggle, translation
+// toggle + 11-flag language grid, provider, ModelPicker, Base/Custom style +
+// textarea, NoThink tester, and append space switch.
+
+import { Card, PageHeader, PrefRow, Theme } from "../components/theme.slint";
+import { Strings } from "../components/i18n.slint";
+import {
+    AppTextArea, DropdownBox, ModelOption, SegmentedControl, ToggleSwitch,
+    TranslateLanguageItem,
+} from "../components/widgets.slint";
+import { ModelPickerCard, NoThinkCard } from "../components/model_picker.slint";
+
+component LangTile inherits TouchArea {
+    in property <TranslateLanguageItem> item;
+    callback picked(string);
+
+    height: 34px;
+    horizontal-stretch: 1;
+    mouse-cursor: pointer;
+    clicked => { root.picked(root.item.code); }
+
+    Rectangle {
+        border-radius: 8px;
+        background: root.item.selected ? Theme.active-fill
+            : (parent.has-hover ? Theme.hover-fill : Theme.surface-inset);
+        border-width: 1px;
+        border-color: root.item.selected ? Theme.text-primary
+            : (parent.has-hover ? Theme.border-hover : Theme.border-card);
+
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 8px;
+
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    source: root.item.flag.width > 0 ? root.item.flag
+                        : (root.item.code == "en" ? @image-url("../flags/1f1ec-1f1e7.svg")
+                        : (root.item.code == "ru" ? @image-url("../flags/1f1f7-1f1fa.svg")
+                        : (root.item.code == "uk" ? @image-url("../flags/1f1fa-1f1e6.svg")
+                        : (root.item.code == "es" ? @image-url("../flags/1f1ea-1f1f8.svg")
+                        : (root.item.code == "fr" ? @image-url("../flags/1f1eb-1f1f7.svg")
+                        : (root.item.code == "de" ? @image-url("../flags/1f1e9-1f1ea.svg")
+                        : (root.item.code == "zh" ? @image-url("../flags/1f1e8-1f1f3.svg")
+                        : (root.item.code == "ja" ? @image-url("../flags/1f1ef-1f1f5.svg")
+                        : (root.item.code == "hi" ? @image-url("../flags/1f1ee-1f1f3.svg")
+                        : (root.item.code == "he" ? @image-url("../flags/1f1ee-1f1f1.svg")
+                        : (root.item.code == "fa" ? @image-url("../flags/1f1ee-1f1f7.svg") : root.item.flag)))))))))));
+                    width: 18px;
+                    height: 18px;
+                    image-fit: contain;
+                }
+            }
+
+            Text {
+                horizontal-stretch: 1;
+                text: root.item.name;
+                font-size: 13px;
+                color: root.item.selected ? Theme.text-primary : Theme.text-secondary;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component PostProcessPage inherits VerticalLayout {
+    in-out property <bool> enabled: false;
+    in-out property <bool> translate: false;
+    in property <int> lang-cols: 4;
+    // 11 translation languages ordered consistently with translate::LANGUAGES
+    in property <[TranslateLanguageItem]> translate-languages;
+    in property <string> provider: "gemini";
+    in property <string> provider-label: "Gemini";
+    in property <bool> provider-dropdown-open: false;
+
+    in-out property <string> polza-provider;
+    in property <string> model-id;
+    in property <string> model-current-label;
+    in-out property <string> model-search;
+    in property <[ModelOption]> model-options;
+    in property <string> model-status;
+    in property <bool> model-status-error: false;
+    in property <bool> model-loading: false;
+
+    // 0 = base, 1 = custom
+    in property <int> preset-index: 0;
+    in property <string> preset-hint: Strings.post-base-hint;
+    in-out property <string> custom-prompt;
+
+    in-out property <bool> nothink-enabled: false;
+    in property <string> nothink-mode-label: "none";
+    in property <bool> nothink-dropdown-open: false;
+    in property <string> nothink-test-target;
+    in property <bool> nothink-testing: false;
+    in property <string> nothink-test-result;
+    in property <string> nothink-test-outcome: "idle";
+
+    in-out property <bool> append-space: false;
+
+    callback enabled-toggled(bool);
+    callback translate-toggled(bool);
+    callback translate-language-picked(string);
+    callback open-provider-dropdown(length, length, length, length);
+    callback polza-provider-changed(string);
+    callback refresh-models();
+    callback search-changed(string);
+    callback model-selected(string);
+    callback preset-changed(int);
+    callback custom-prompt-edited(string);
+    callback custom-prompt-blurred(string);
+    callback nothink-toggled(bool);
+    callback open-nothink-dropdown(length, length, length, length);
+    callback test-nothink();
+    callback append-space-toggled(bool);
+
+    spacing: 12px;
+
+    VerticalLayout {
+        PageHeader {
+            title: Strings.post-title;
+            description: Strings.post-desc;
+        }
+
+        Card {
+            PrefRow {
+                name: Strings.post-enabled;
+                hint: Strings.post-enabled-hint;
+                ToggleSwitch {
+                    checked <=> root.enabled;
+                    toggled(v) => { root.enabled-toggled(v); }
+                }
+            }
+
+            PrefRow {
+                name: Strings.post-translate;
+                hint: Strings.post-translate-hint;
+                show-divider: !root.translate;
+                ToggleSwitch {
+                    checked <=> root.translate;
+                    toggled(v) => { root.translate-toggled(v); }
+                }
+            }
+
+            // 11-flag translation language selector grid (rows of 3 or 4 tiles)
+            if root.translate: lang-grid := VerticalLayout {
+                padding-top: 2px;
+                padding-bottom: 14px;
+                spacing: 6px;
+                property <int> cols: root.lang-cols;
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    for idx in lang-grid.cols: Rectangle {
+                        horizontal-stretch: 1;
+                        height: 34px;
+                        if idx < root.translate-languages.length: LangTile {
+                            width: 100%;
+                            item: root.translate-languages[idx];
+                            picked(c) => { root.translate-language-picked(c); }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for off in lang-grid.cols: Rectangle {
+                        property <int> idx: lang-grid.cols + off;
+                        horizontal-stretch: 1;
+                        height: 34px;
+                        if idx < root.translate-languages.length: LangTile {
+                            width: 100%;
+                            item: root.translate-languages[idx];
+                            picked(c) => { root.translate-language-picked(c); }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for off in lang-grid.cols: Rectangle {
+                        property <int> idx: 2 * lang-grid.cols + off;
+                        horizontal-stretch: 1;
+                        height: 34px;
+                        if idx < root.translate-languages.length: LangTile {
+                            width: 100%;
+                            item: root.translate-languages[idx];
+                            picked(c) => { root.translate-language-picked(c); }
+                        }
+                    }
+                }
+                if 3 * lang-grid.cols < root.translate-languages.length: HorizontalLayout {
+                    spacing: 6px;
+                    for off in lang-grid.cols: Rectangle {
+                        property <int> idx: 3 * lang-grid.cols + off;
+                        horizontal-stretch: 1;
+                        height: 34px;
+                        if idx < root.translate-languages.length: LangTile {
+                            width: 100%;
+                            item: root.translate-languages[idx];
+                            picked(c) => { root.translate-language-picked(c); }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+            }
+
+            PrefRow {
+                name: Strings.post-provider;
+                hint: Strings.post-provider-hint;
+                show-divider: false;
+                DropdownBox {
+                    width: 240px;
+                    current-text: root.provider-label;
+                    is-open: root.provider-dropdown-open;
+                    open-requested(x, y, w, h) => { root.open-provider-dropdown(x, y, w, h); }
+                }
+            }
+        }
+    }
+
+    ModelPickerCard {
+        prefix: "post";
+        provider: root.provider;
+        polza-provider <=> root.polza-provider;
+        selected-id: root.model-id;
+        current-label: root.model-current-label;
+        search <=> root.model-search;
+        options: root.model-options;
+        status-text: root.model-status;
+        status-error: root.model-status-error;
+        loading: root.model-loading;
+        polza-provider-changed(v) => { root.polza-provider-changed(v); }
+        refresh-clicked => { root.refresh-models(); }
+        search-changed(v) => { root.search-changed(v); }
+        model-selected(id) => { root.model-selected(id); }
+    }
+
+    Card {
+        PrefRow {
+            name: Strings.post-style;
+            hint: root.preset-hint;
+            show-divider: false;
+            SegmentedControl {
+                count: 2;
+                active: root.preset-index;
+                label0: Strings.post-base;
+                label1: Strings.post-custom;
+                selected(i) => { root.preset-changed(i); }
+            }
+        }
+
+        if root.preset-index == 1: VerticalLayout {
+            padding-bottom: 14px;
+            AppTextArea {
+                text <=> root.custom-prompt;
+                placeholder: Strings.post-custom-placeholder;
+                edited(v) => { root.custom-prompt-edited(v); }
+                blurred(v) => { root.custom-prompt-blurred(v); }
+            }
+        }
+    }
+
+    NoThinkCard {
+        enabled <=> root.nothink-enabled;
+        mode-label: root.nothink-mode-label;
+        mode-dropdown-open: root.nothink-dropdown-open;
+        test-target: root.nothink-test-target;
+        testing: root.nothink-testing;
+        test-result: root.nothink-test-result;
+        test-outcome: root.nothink-test-outcome;
+        enabled-toggled(v) => { root.nothink-toggled(v); }
+        open-mode-dropdown(x, y, w, h) => { root.open-nothink-dropdown(x, y, w, h); }
+        test-clicked => { root.test-nothink(); }
+    }
+
+    Card {
+        PrefRow {
+            name: Strings.post-append-space;
+            hint: Strings.post-append-space-hint;
+            show-divider: false;
+            ToggleSwitch {
+                checked <=> root.append-space;
+                toggled(v) => { root.append-space-toggled(v); }
+            }
+        }
+    }
+}

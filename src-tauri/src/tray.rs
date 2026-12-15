@@ -1,6 +1,6 @@
 //! Native Win32 system tray icon and popup menu.
 //!
-//! Replaces `tauri::tray::TrayIconBuilder` and `tauri::menu::*`. Runs on a
+//! Runs on a
 //! dedicated hidden top-level tool window thread so `TaskbarCreated` broadcasts
 //! restore the tray icon if Explorer restarts, and dispatches chosen actions to
 //! a worker thread without blocking the Win32 message loop.

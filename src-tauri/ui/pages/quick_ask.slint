@@ -1,0 +1,189 @@
+// Quick Ask page (#section-ask): enable + clickable Ask hotkey badge,
+// provider, ModelPicker, 5-mode Reasoning parameter + custom inline edit,
+// web search switch, and the 3-step guide.
+
+import { Card, PageHeader, PrefRow, Theme } from "../components/theme.slint";
+import { Strings } from "../components/i18n.slint";
+import {
+    AppIconButton, AppLineEdit, DropdownBox, ModelOption, ToggleSwitch,
+} from "../components/widgets.slint";
+import { ModelPickerCard } from "../components/model_picker.slint";
+
+export component QuickAskPage inherits VerticalLayout {
+    in-out property <bool> enabled: false;
+    in property <string> enabled-hint;
+    in property <string> enabled-hint-after: "";
+    in property <string> ask-hotkey-display: "Ctrl+Alt";
+    in property <string> provider: "gemini";
+    in property <string> provider-label: "Gemini";
+    in property <bool> provider-dropdown-open: false;
+
+    in-out property <string> polza-provider;
+    in property <string> model-id;
+    in property <string> model-current-label;
+    in-out property <string> model-search;
+    in property <[ModelOption]> model-options;
+    in property <string> model-status;
+    in property <bool> model-status-error: false;
+    in property <bool> model-loading: false;
+
+    in-out property <bool> reasoning-enabled: false;
+    in property <string> reasoning-mode: "none";
+    in property <string> reasoning-mode-label: "none";
+    in property <bool> reasoning-dropdown-open: false;
+    in property <bool> editing-reasoning-custom: false;
+    in-out property <string> reasoning-custom-draft: "";
+
+    in-out property <bool> web-search: false;
+
+    callback enabled-toggled(bool);
+    callback hotkey-badge-clicked();
+    callback open-provider-dropdown(length, length, length, length);
+    callback polza-provider-changed(string);
+    callback refresh-models();
+    callback search-changed(string);
+    callback model-selected(string);
+    callback reasoning-toggled(bool);
+    callback open-reasoning-dropdown(length, length, length, length);
+    callback edit-custom-clicked();
+    callback custom-submitted(string);
+    callback custom-escaped();
+    callback custom-blurred(string);
+    callback web-search-toggled(bool);
+
+    spacing: 12px;
+
+    VerticalLayout {
+        PageHeader {
+            title: Strings.ask-title;
+            description: Strings.ask-desc;
+        }
+
+        Card {
+            PrefRow {
+                name: Strings.ask-enabled;
+                hint: root.enabled-hint;
+                clickable-hint: true;
+                clickable-badge: root.ask-hotkey-display;
+                badge-after: root.enabled-hint-after;
+                badge-clicked => { root.hotkey-badge-clicked(); }
+                ToggleSwitch {
+                    checked <=> root.enabled;
+                    toggled(v) => { root.enabled-toggled(v); }
+                }
+            }
+
+            PrefRow {
+                name: Strings.post-provider;
+                hint: Strings.post-provider-hint;
+                show-divider: false;
+                DropdownBox {
+                    width: 240px;
+                    current-text: root.provider-label;
+                    is-open: root.provider-dropdown-open;
+                    open-requested(x, y, w, h) => { root.open-provider-dropdown(x, y, w, h); }
+                }
+            }
+        }
+    }
+
+    ModelPickerCard {
+        prefix: "ask";
+        provider: root.provider;
+        polza-provider <=> root.polza-provider;
+        selected-id: root.model-id;
+        current-label: root.model-current-label;
+        search <=> root.model-search;
+        options: root.model-options;
+        status-text: root.model-status;
+        status-error: root.model-status-error;
+        loading: root.model-loading;
+        polza-provider-changed(v) => { root.polza-provider-changed(v); }
+        refresh-clicked => { root.refresh-models(); }
+        search-changed(v) => { root.search-changed(v); }
+        model-selected(id) => { root.model-selected(id); }
+    }
+
+    Card {
+        PrefRow {
+            name: Strings.ask-reasoning;
+            hint: Strings.ask-reasoning-hint;
+            ToggleSwitch {
+                checked <=> root.reasoning-enabled;
+                toggled(v) => { root.reasoning-toggled(v); }
+            }
+        }
+
+        PrefRow {
+            name: Strings.ask-nothink-mode;
+            hint: Strings.ask-reasoning-mode-hint;
+            show-divider: false;
+
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: end;
+
+                if root.reasoning-mode == "custom" && !root.editing-reasoning-custom: VerticalLayout {
+                    alignment: center;
+                    AppIconButton {
+                        icon-source: @image-url("../icons/pen-line.svg");
+                        outlined: true;
+                        clicked => { root.edit-custom-clicked(); }
+                    }
+                }
+
+                if !root.editing-reasoning-custom: DropdownBox {
+                    width: 222px;
+                    current-text: root.reasoning-mode-label;
+                    is-open: root.reasoning-dropdown-open;
+                    open-requested(x, y, w, h) => { root.open-reasoning-dropdown(x, y, w, h); }
+                }
+
+                if root.editing-reasoning-custom: AppLineEdit {
+                    width: 222px;
+                    text <=> root.reasoning-custom-draft;
+                    placeholder: Strings.ask-reasoning-custom-placeholder;
+                    submitted(v) => { root.custom-submitted(v); }
+                    escaped => { root.custom-escaped(); }
+                    blurred(v) => { root.custom-blurred(v); }
+                }
+            }
+        }
+    }
+
+    Card {
+        PrefRow {
+            name: Strings.ask-search;
+            hint: Strings.ask-search-hint;
+            show-divider: false;
+            ToggleSwitch {
+                checked <=> root.web-search;
+                toggled(v) => { root.web-search-toggled(v); }
+            }
+        }
+    }
+
+    Card {
+        pad-y: 16px;
+        VerticalLayout {
+            spacing: 8px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: "1."; font-size: 13px; color: Theme.text-muted; width: 16px; }
+                Text { horizontal-stretch: 1; text: Strings.ask-step1; font-size: 13px; color: Theme.text-secondary; wrap: word-wrap; }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: "2."; font-size: 13px; color: Theme.text-muted; width: 16px; }
+                Text { horizontal-stretch: 1; text: Strings.ask-step2; font-size: 13px; color: Theme.text-secondary; wrap: word-wrap; }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: "3."; font-size: 13px; color: Theme.text-muted; width: 16px; }
+                Text { horizontal-stretch: 1; text: Strings.ask-step3; font-size: 13px; color: Theme.text-secondary; wrap: word-wrap; }
+            }
+
+        }
+    }
+}

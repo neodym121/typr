@@ -1,4 +1,6 @@
 pub mod app;
+pub mod app_ops;
+pub mod ui_text;
 pub mod settings;
 pub mod logger;
 pub mod net;

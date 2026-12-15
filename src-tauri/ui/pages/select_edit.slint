@@ -1,0 +1,134 @@
+// Select&Edit page (#section-selectedit): enable + clickable hotkey badge,
+// provider, ModelPicker, NoThink tester, and 3-step guide.
+
+import { Card, PageHeader, PrefRow, Theme } from "../components/theme.slint";
+import { Strings } from "../components/i18n.slint";
+import { DropdownBox, ModelOption, ToggleSwitch } from "../components/widgets.slint";
+import { ModelPickerCard, NoThinkCard } from "../components/model_picker.slint";
+
+export component SelectEditPage inherits VerticalLayout {
+    in-out property <bool> enabled: false;
+    in property <string> enabled-hint;
+    in property <string> enabled-hint-after: "";
+    in property <string> hotkey-display: "Ctrl+Shift+E";
+    in property <string> provider: "gemini";
+    in property <string> provider-label: "Gemini";
+    in property <bool> provider-dropdown-open: false;
+
+    in-out property <string> polza-provider;
+    in property <string> model-id;
+    in property <string> model-current-label;
+    in-out property <string> model-search;
+    in property <[ModelOption]> model-options;
+    in property <string> model-status;
+    in property <bool> model-status-error: false;
+    in property <bool> model-loading: false;
+
+    in-out property <bool> nothink-enabled: false;
+    in property <string> nothink-mode-label: "none";
+    in property <bool> nothink-dropdown-open: false;
+    in property <string> nothink-test-target;
+    in property <bool> nothink-testing: false;
+    in property <string> nothink-test-result;
+    in property <string> nothink-test-outcome: "idle";
+
+    callback enabled-toggled(bool);
+    callback hotkey-badge-clicked();
+    callback open-provider-dropdown(length, length, length, length);
+    callback polza-provider-changed(string);
+    callback refresh-models();
+    callback search-changed(string);
+    callback model-selected(string);
+    callback nothink-toggled(bool);
+    callback open-nothink-dropdown(length, length, length, length);
+    callback test-nothink();
+
+    spacing: 12px;
+
+    VerticalLayout {
+        PageHeader {
+            title: Strings.select-title;
+            description: Strings.select-desc;
+        }
+
+        Card {
+            PrefRow {
+                name: Strings.select-enabled;
+                hint: root.enabled-hint;
+                clickable-hint: true;
+                clickable-badge: root.hotkey-display;
+                badge-after: root.enabled-hint-after;
+                badge-clicked => { root.hotkey-badge-clicked(); }
+                ToggleSwitch {
+                    checked <=> root.enabled;
+                    toggled(v) => { root.enabled-toggled(v); }
+                }
+            }
+
+            PrefRow {
+                name: Strings.post-provider;
+                hint: Strings.post-provider-hint;
+                show-divider: false;
+                DropdownBox {
+                    width: 240px;
+                    current-text: root.provider-label;
+                    is-open: root.provider-dropdown-open;
+                    open-requested(x, y, w, h) => { root.open-provider-dropdown(x, y, w, h); }
+                }
+            }
+        }
+    }
+
+    ModelPickerCard {
+        prefix: "se";
+        provider: root.provider;
+        polza-provider <=> root.polza-provider;
+        selected-id: root.model-id;
+        current-label: root.model-current-label;
+        search <=> root.model-search;
+        options: root.model-options;
+        status-text: root.model-status;
+        status-error: root.model-status-error;
+        loading: root.model-loading;
+        polza-provider-changed(v) => { root.polza-provider-changed(v); }
+        refresh-clicked => { root.refresh-models(); }
+        search-changed(v) => { root.search-changed(v); }
+        model-selected(id) => { root.model-selected(id); }
+    }
+
+    NoThinkCard {
+        enabled <=> root.nothink-enabled;
+        mode-label: root.nothink-mode-label;
+        mode-dropdown-open: root.nothink-dropdown-open;
+        test-target: root.nothink-test-target;
+        testing: root.nothink-testing;
+        test-result: root.nothink-test-result;
+        test-outcome: root.nothink-test-outcome;
+        enabled-toggled(v) => { root.nothink-toggled(v); }
+        open-mode-dropdown(x, y, w, h) => { root.open-nothink-dropdown(x, y, w, h); }
+        test-clicked => { root.test-nothink(); }
+    }
+
+    Card {
+        pad-y: 16px;
+        VerticalLayout {
+            spacing: 8px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: "1."; font-size: 13px; color: Theme.text-muted; width: 16px; }
+                Text { horizontal-stretch: 1; text: Strings.select-step1; font-size: 13px; color: Theme.text-secondary; wrap: word-wrap; }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: "2."; font-size: 13px; color: Theme.text-muted; width: 16px; }
+                Text { horizontal-stretch: 1; text: Strings.select-step2; font-size: 13px; color: Theme.text-secondary; wrap: word-wrap; }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: "3."; font-size: 13px; color: Theme.text-muted; width: 16px; }
+                Text { horizontal-stretch: 1; text: Strings.select-step3; font-size: 13px; color: Theme.text-secondary; wrap: word-wrap; }
+            }
+        }
+    }
+}

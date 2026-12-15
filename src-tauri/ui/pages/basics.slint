@@ -1,0 +1,124 @@
+// Basics page (#section-general): microphone, recording indicator, sounds,
+// Quick Ask chat persistence, fullscreen blocking, and update check.
+
+import { Card, PageHeader, PrefRow, Theme, WidePrefRow } from "../components/theme.slint";
+import { Strings } from "../components/i18n.slint";
+import { AppButton, DropdownBox, SegmentedControl, ToggleSwitch } from "../components/widgets.slint";
+
+export component BasicsPage inherits VerticalLayout {
+    in property <string> mic-label: "System default";
+    in property <bool> mic-dropdown-open: false;
+    in-out property <bool> show-indicator: true;
+    // 0 = top-right, 1 = bottom-center
+    in property <int> indicator-position: 0;
+    in-out property <bool> sounds: true;
+    in-out property <bool> save-chat: false;
+    in-out property <bool> ignore-fullscreen: false;
+    in-out property <bool> check-updates: true;
+    in property <string> updates-hint: Strings.general-updates-hint;
+    in property <bool> updates-note-accent: false;
+    in property <string> updates-action-text: Strings.general-updates-check;
+    in property <bool> updates-checking: false;
+    in property <bool> update-ready-to-download: false;
+
+    callback open-mic-dropdown(length, length, length, length);
+    callback indicator-toggled(bool);
+    callback indicator-position-changed(int);
+    callback sounds-toggled(bool);
+    callback save-chat-toggled(bool);
+    callback fullscreen-toggled(bool);
+    callback updates-action-clicked();
+    callback updates-toggled(bool);
+
+    PageHeader {
+        title: Strings.general-title;
+        description: Strings.general-desc;
+    }
+
+    Card {
+        PrefRow {
+            name: Strings.general-microphone;
+            hint: Strings.general-microphone-hint;
+            DropdownBox {
+                width: 240px;
+                current-text: root.mic-label;
+                is-open: root.mic-dropdown-open;
+                open-requested(x, y, w, h) => { root.open-mic-dropdown(x, y, w, h); }
+            }
+        }
+
+        PrefRow {
+            name: Strings.general-indicator;
+            hint: Strings.general-indicator-hint;
+            ToggleSwitch {
+                checked <=> root.show-indicator;
+                toggled(v) => { root.indicator-toggled(v); }
+            }
+        }
+
+        if root.show-indicator: WidePrefRow {
+            name: Strings.general-indicator-position;
+            hint: Strings.general-indicator-position-hint;
+            SegmentedControl {
+                count: 2;
+                active: root.indicator-position;
+                label0: Strings.general-indicator-top-right;
+                label1: Strings.general-indicator-bottom-center;
+                selected(i) => { root.indicator-position-changed(i); }
+            }
+        }
+
+        PrefRow {
+            name: Strings.general-sounds;
+            hint: Strings.general-sounds-hint;
+            ToggleSwitch {
+                checked <=> root.sounds;
+                toggled(v) => { root.sounds-toggled(v); }
+            }
+        }
+
+        PrefRow {
+            name: Strings.general-save-chat;
+            hint: Strings.general-save-chat-hint;
+            ToggleSwitch {
+                checked <=> root.save-chat;
+                toggled(v) => { root.save-chat-toggled(v); }
+            }
+        }
+
+        PrefRow {
+            name: Strings.general-fullscreen;
+            hint: Strings.general-fullscreen-hint;
+            ToggleSwitch {
+                checked <=> root.ignore-fullscreen;
+                toggled(v) => { root.fullscreen-toggled(v); }
+            }
+        }
+
+        PrefRow {
+            name: Strings.general-updates;
+            hint: root.updates-note-accent ? "" : root.updates-hint;
+            error-text: root.updates-note-accent ? root.updates-hint : "";
+            show-divider: false;
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: end;
+
+                AppButton {
+                    text: root.updates-action-text;
+                    compact: true;
+                    btn-enabled: !root.updates-checking;
+                    clicked => { root.updates-action-clicked(); }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    ToggleSwitch {
+                        checked <=> root.check-updates;
+                        toggled(v) => { root.updates-toggled(v); }
+                    }
+                }
+            }
+        }
+    }
+}

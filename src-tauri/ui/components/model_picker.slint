@@ -1,0 +1,239 @@
+// Reusable AI ModelPicker card and NoThink test card shared by Post-processing,
+// Quick Ask, and Select&Edit (matching src/modelpicker.ts, postprocess.ts, selectedit.ts).
+
+import { Theme, Card, PrefRow } from "theme.slint";
+import { Strings } from "i18n.slint";
+import { AppButton, AppLineEdit, DropdownBox, ModelOption, ToggleSwitch } from "widgets.slint";
+
+export component ModelPickerCard inherits Card {
+    in property <string> prefix; // "post" | "ask" | "se"
+    in property <string> provider: "gemini";
+    in-out property <string> polza-provider;
+    in property <string> selected-id;
+    in property <string> current-label;
+    in-out property <string> search;
+    in property <[ModelOption]> options;
+    in property <string> status-text;
+    in property <bool> status-error: false;
+    in property <bool> loading: false;
+
+    callback polza-provider-changed(string);
+    callback refresh-clicked();
+    callback search-changed(string);
+    callback model-selected(string);
+
+    if root.provider == "polza": PrefRow {
+        name: Strings.engine-provider-id;
+        hint: Strings.engine-provider-id-hint;
+        AppLineEdit {
+            width: 240px;
+            text <=> root.polza-provider;
+            placeholder: Strings.engine-provider-id-placeholder;
+            edited(v) => { root.polza-provider-changed(v); }
+            blurred(v) => { root.polza-provider-changed(v); }
+        }
+    }
+
+    PrefRow {
+        name: Strings.engine-model;
+        hint: root.current-label;
+        show-divider: false;
+        AppButton {
+            text: Strings.post-refresh;
+            btn-enabled: !root.loading;
+            clicked => { root.refresh-clicked(); }
+        }
+    }
+
+    VerticalLayout {
+        padding-bottom: 14px;
+        spacing: 8px;
+
+        AppLineEdit {
+            width: 100%;
+            text <=> root.search;
+            placeholder: Strings.post-search;
+            edited(v) => { root.search-changed(v); }
+        }
+
+        if root.options.length > 0: Rectangle {
+            height: min(232px, list-col.preferred-height + 8px);
+            border-radius: 8px;
+            background: Theme.border-card-strong;
+
+            Rectangle {
+                x: 1px;
+                y: 1px;
+                width: max(0px, parent.width - 2px);
+                height: max(0px, parent.height - 2px);
+                border-radius: 7px;
+                background: Theme.surface-inset;
+                clip: true;
+
+                Flickable {
+                    x: 4px;
+                    y: 4px;
+                    width: max(0px, parent.width - 8px);
+                    height: max(0px, parent.height - 8px);
+                    content-width: self.width;
+                    content-height: list-col.preferred-height;
+
+                    list-col := VerticalLayout {
+                        spacing: 0px;
+                        for opt in root.options: TouchArea {
+                            height: opt.has-distinct-id ? 46px : 32px;
+                            mouse-cursor: pointer;
+                            clicked => { root.model-selected(opt.id); }
+
+                            Rectangle {
+                                border-radius: 6px;
+                                background: opt.id == root.selected-id
+                                    ? Theme.active-fill
+                                    : (parent.has-hover ? Theme.hover-fill : transparent);
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 10px;
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 1px;
+                                        Text {
+                                            text: opt.name;
+                                            font-size: 13.5px;
+                                            font-weight: opt.id == root.selected-id ? 500 : 400;
+                                            color: opt.id == root.selected-id ? Theme.text-primary : Theme.text-secondary;
+                                            overflow: elide;
+                                        }
+                                        if opt.has-distinct-id: Text {
+                                            text: opt.id;
+                                            font-family: "Consolas";
+                                            font-size: 11px;
+                                            color: Theme.text-faint;
+                                            overflow: elide;
+                                        }
+                                    }
+
+                                    if opt.id == root.selected-id: VerticalLayout {
+                                        alignment: center;
+                                        Image {
+                                            source: @image-url("../icons/check.svg");
+                                            width: 14px;
+                                            height: 14px;
+                                            image-fit: contain;
+                                            colorize: Theme.text-primary;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.status-text != "": Text {
+            text: root.status-text;
+            font-size: 12px;
+            color: root.status-error ? Theme.accent-light : Theme.text-muted;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component NoThinkCard inherits Card {
+    in-out property <bool> enabled;
+    in property <string> mode-label: "none";
+    in property <bool> mode-dropdown-open: false;
+    in property <string> test-target;
+    in property <bool> testing: false;
+    in property <string> test-result;
+    // "idle" | "reasoning" | "no-reasoning"
+    in property <string> test-outcome: "idle";
+
+    callback enabled-toggled(bool);
+    callback open-mode-dropdown(length, length, length, length);
+    callback test-clicked();
+
+    PrefRow {
+        name: Strings.ask-nothink;
+        hint: Strings.ask-nothink-hint;
+        ToggleSwitch {
+            checked <=> root.enabled;
+            toggled(v) => { root.enabled-toggled(v); }
+        }
+    }
+
+    PrefRow {
+        name: Strings.ask-nothink-mode;
+        hint: Strings.ask-nothink-mode-hint;
+        DropdownBox {
+            width: 180px;
+            current-text: root.mode-label;
+            is-open: root.mode-dropdown-open;
+            open-requested(x, y, w, h) => { root.open-mode-dropdown(x, y, w, h); }
+        }
+    }
+
+    PrefRow {
+        name: Strings.ask-nothink-test;
+        hint: root.test-target;
+        show-divider: false;
+        AppButton {
+            text: root.testing ? Strings.ask-nothink-testing : Strings.ask-nothink-test-button;
+            btn-enabled: !root.testing;
+            clicked => { root.test-clicked(); }
+        }
+    }
+
+    VerticalLayout {
+        padding-bottom: 14px;
+        spacing: 10px;
+
+        if root.test-result != "": Rectangle {
+            min-height: 76px;
+            max-height: 120px;
+            border-radius: 12px;
+            background: Theme.border-card-strong;
+
+            Rectangle {
+                x: 1px;
+                y: 1px;
+                width: max(0px, parent.width - 2px);
+                height: max(0px, parent.height - 2px);
+                border-radius: 11px;
+                background: Theme.surface-black;
+                clip: true;
+
+                Flickable {
+                    x: 14px;
+                    y: 11px;
+                    width: max(0px, parent.width - 28px);
+                    height: max(0px, parent.height - 22px);
+                    content-width: self.width;
+                    content-height: res-txt.preferred-height;
+
+                    res-txt := Text {
+                        width: parent.width;
+                        text: root.test-result;
+                        font-family: "Consolas";
+                        font-size: 12px;
+                        color: root.test-outcome == "no-reasoning" ? Theme.success
+                            : root.test-outcome == "reasoning" ? Theme.accent-light
+                            : Theme.text-secondary;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
+        Text {
+            text: Strings.ask-nothink-note;
+            font-size: 12px;
+            color: Theme.text-muted;
+            wrap: word-wrap;
+        }
+    }
+}

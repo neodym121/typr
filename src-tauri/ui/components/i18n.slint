@@ -1,0 +1,210 @@
+// All static and runtime-updated UI text tokens matching src/i18n.ts.
+// English defaults allow standalone component testing; Stage 5 pushes both
+// English and Russian translations dynamically from Rust on startup or toggle.
+
+export global Strings {
+    in-out property <string> lang: "en";
+
+    // Window & Navigation
+    in-out property <string> window-minimize: "Minimize";
+    in-out property <string> window-close: "Close";
+    in-out property <string> nav-general: "Basics";
+    in-out property <string> nav-engine: "Engine";
+    in-out property <string> nav-postprocess: "Post-processing";
+    in-out property <string> nav-ask: "Quick Ask";
+    in-out property <string> nav-selectedit: "Select&Edit";
+    in-out property <string> nav-history: "History";
+    in-out property <string> nav-settings: "Settings";
+    in-out property <string> settings-main: "General";
+    in-out property <string> nav-keys: "API keys";
+    in-out property <string> nav-hotkeys: "Hotkeys";
+    in-out property <string> nav-developer: "Developer";
+
+    // Sidebar status
+    in-out property <string> status-ready: "Ready";
+    in-out property <string> status-recording: "Recording…";
+    in-out property <string> status-transcribing: "Transcribing…";
+    in-out property <string> status-error: "Error";
+    in-out property <string> status-hotkey-off: "Hotkey off";
+    in-out property <string> status-hotkey-off-hint: "Turn it back on from the tray menu";
+    in-out property <string> status-fallback: "Transcribed locally";
+
+    // Basics
+    in-out property <string> general-title: "Basics";
+    in-out property <string> general-desc: "Audio input and app preferences";
+    in-out property <string> general-microphone: "Microphone";
+    in-out property <string> general-microphone-hint: "Input device used for dictation";
+    in-out property <string> general-indicator: "Recording indicator";
+    in-out property <string> general-indicator-hint: "Mic that slides in at the edge of the screen while you dictate";
+    in-out property <string> general-indicator-position: "Indicator position";
+    in-out property <string> general-indicator-position-hint: "Top right corner, or bottom center just above the taskbar";
+    in-out property <string> general-indicator-top-right: "Top right";
+    in-out property <string> general-indicator-bottom-center: "Bottom center";
+    in-out property <string> general-sounds: "Sounds";
+    in-out property <string> general-sounds-hint: "A short cue when a recording starts, ends or is cancelled";
+    in-out property <string> general-save-chat: "Save chat";
+    in-out property <string> general-save-chat-hint: "Keep the current Quick Ask conversation when its window closes";
+    in-out property <string> general-fullscreen: "Fullscreen apps";
+    in-out property <string> general-fullscreen-hint: "Ignore the hotkeys while any window covers a whole screen";
+    in-out property <string> general-autostart: "Start with Windows";
+    in-out property <string> general-autostart-hint: "Typr starts in the tray when you sign in";
+    in-out property <string> general-language: "Language";
+    in-out property <string> general-language-hint: "Interface language";
+    in-out property <string> general-assistants-post: "Post-Processing for assistants";
+    in-out property <string> general-assistants-post-hint: "Runs text dictated into Quick Ask and Select&Edit through the Post-processing style";
+    in-out property <string> general-dev-mode: "Developer mode";
+    in-out property <string> general-dev-mode-hint: "Records everything the app does and shows it in the Developer tab";
+    in-out property <string> general-updates: "Check for updates";
+    in-out property <string> general-updates-hint: "Looks for new releases on GitHub";
+    in-out property <string> general-updates-check: "Check now";
+    in-out property <string> general-updates-open: "Download";
+    in-out property <string> general-setup: "Setup wizard";
+    in-out property <string> general-setup-hint: "Go through the first-run setup again";
+    in-out property <string> general-setup-run: "Open";
+
+    // Engine & Local
+    in-out property <string> engine-title: "Engine";
+    in-out property <string> engine-desc: "A local model or a cloud service turns your speech into text";
+    in-out property <string> engine-local: "Local";
+    in-out property <string> engine-model: "Model";
+    in-out property <string> engine-model-hint: "Speech recognition model";
+    in-out property <string> engine-model-id: "Model ID";
+    in-out property <string> engine-polza-model-hint: "e.g. openai/whisper-large-v3";
+    in-out property <string> engine-provider-id: "Provider ID";
+    in-out property <string> engine-provider-id-hint: "Sub-provider (leave empty for auto)";
+    in-out property <string> engine-provider-id-placeholder: "e.g. openai-direct";
+    in-out property <string> engine-recognition-language: "Language";
+    in-out property <string> engine-recognition-language-hint: "The language you dictate in. Detection works in most cases; a fixed language helps short phrases";
+    in-out property <string> engine-fallback: "Local fallback";
+    in-out property <string> engine-fallback-hint: "If the cloud fails, a downloaded local model transcribes the dictation; the next one goes to the cloud again. Needs a model from the Local tab";
+
+    in-out property <string> local-unsupported: "Local recognition works on 64-bit Windows only";
+    in-out property <string> local-default-badge: "Default";
+    in-out property <string> local-download: "Download";
+    in-out property <string> local-cancel: "Cancel";
+    in-out property <string> local-delete: "Delete";
+    in-out property <string> local-confirm-delete: "Delete?";
+    in-out property <string> local-make-default: "Make default";
+    in-out property <string> local-acceleration: "Acceleration";
+    in-out property <string> local-cpu: "CPU";
+    in-out property <string> local-acceleration-hint: "Run the model on the GPU or the processor";
+    in-out property <string> local-unload-after: "Unload from memory";
+    in-out property <string> local-unload-hint: "When an idle model frees the memory it takes";
+
+    // Post-processing
+    in-out property <string> post-title: "Post-processing";
+    in-out property <string> post-desc: "An AI model polishes the dictated text before it is pasted";
+    in-out property <string> post-enabled: "Post-processing";
+    in-out property <string> post-enabled-hint: "Send every dictation through the model below";
+    in-out property <string> post-translate: "Translation";
+    in-out property <string> post-translate-hint: "Translates every dictation into the language below with the same model. When you already speak it, the text isn't translated";
+    in-out property <string> post-provider: "Provider";
+    in-out property <string> post-provider-hint: "Service that runs the model";
+    in-out property <string> post-refresh: "Refresh";
+    in-out property <string> post-search: "Search models…";
+    in-out property <string> post-style: "Style";
+    in-out property <string> post-base: "Base";
+    in-out property <string> post-custom: "Custom";
+    in-out property <string> post-base-hint: "Fixes mistakes, removes fillers and digressions, punctuates correctly — the text as the speaker meant to write it";
+    in-out property <string> post-custom-hint: "Describe how the text should be edited. The model only edits the dictation and never answers it";
+    in-out property <string> post-custom-placeholder: "e.g. Write in a friendly tone and add emoji where they fit";
+    in-out property <string> post-append-space: "Space after text";
+    in-out property <string> post-append-space-hint: "Adds a space after the pasted text, so the next phrase doesn't stick to it. Works even with post-processing off";
+
+    // Quick Ask
+    in-out property <string> ask-title: "Quick Ask";
+    in-out property <string> ask-desc: "Ask the AI about selected text or anything else, out loud or in writing";
+    in-out property <string> ask-enabled: "Quick Ask";
+    in-out property <string> ask-search: "Search the web";
+    in-out property <string> ask-search-hint: "When a question needs fresh facts, the model looks them up with Exa and names its sources";
+    in-out property <string> ask-nothink: "NoThink";
+    in-out property <string> ask-nothink-hint: "Ask the model not to reason, or to reason as little as it can";
+    in-out property <string> ask-nothink-mode: "Parameter";
+    in-out property <string> ask-nothink-mode-hint: "How to ask the model to limit reasoning";
+    in-out property <string> ask-reasoning: "Reasoning";
+    in-out property <string> ask-reasoning-hint: "How much the model reasons before it answers";
+    in-out property <string> ask-reasoning-mode-hint: "How much reasoning to ask the model for";
+    in-out property <string> ask-reasoning-custom-placeholder: "e.g. xhigh";
+    in-out property <string> ask-nothink-test: "Model test";
+    in-out property <string> ask-nothink-test-button: "Test";
+    in-out property <string> ask-nothink-testing: "Testing…";
+    in-out property <string> ask-nothink-note: "Try different parameters with the provider and model you are going to use: not every provider, and not every model on it, takes the same parameter for switching reasoning off — somewhere it cannot be turned off at all, and somewhere the parameter is called differently. Keep in mind: without reasoning, the model may answer hard questions — code, math, multi-step tasks — worse.";
+    in-out property <string> ask-step1: "Select text in any app, or press the Quick Ask hotkey to ask about anything";
+    in-out property <string> ask-step2: "Press the dictation hotkey from Settings → Hotkeys and ask out loud, or click the pencil and type";
+    in-out property <string> ask-step3: "The answer appears where the recording indicator is, under your question. Ask again for a follow-up; the cross closes the window";
+
+    // Select&Edit
+    in-out property <string> select-title: "Select&Edit";
+    in-out property <string> select-desc: "Select text, hold its hotkey and say what to do with it: the model rewrites the text in place, replacing the selection";
+    in-out property <string> select-enabled: "Select&Edit";
+    in-out property <string> select-step1: "Select the text to edit in any app";
+    in-out property <string> select-step2: "Hold the Select&Edit hotkey and say what to do with the text: \"translate this into English\", \"make it shorter\"";
+    in-out property <string> select-step3: "The model rewrites the selected text and the result replaces the selection. The text can stay selected and be edited again and again";
+
+    // History
+    in-out property <string> history-title: "History";
+    in-out property <string> history-desc: "Your latest dictations: what speech recognition heard and what post-processing made of it";
+    in-out property <string> history-open-folder: "Open";
+    in-out property <string> history-keep: "Keep recordings";
+    in-out property <string> history-upload: "Upload file";
+    in-out property <string> history-empty: "No dictations yet";
+    in-out property <string> history-empty-hint: "Say something and it appears here. An audio file can be imported too.";
+    in-out property <string> history-copied: "Copied";
+    in-out property <string> history-processed: "Post-processed";
+    in-out property <string> history-processing: "Post-processing…";
+
+    // Settings tabs: API keys, Hotkeys, Developer
+    in-out property <string> keys-desc: "AI providers";
+    in-out property <string> keys-search-title: "Web search";
+    in-out property <string> keys-note: "The keys are kept on this computer only";
+
+    in-out property <string> hotkeys-dictation: "Dictation";
+    in-out property <string> hotkeys-ask: "Quick Ask";
+    in-out property <string> hotkeys-select: "Select&Edit";
+    in-out property <string> recording-hotkey: "Hotkey";
+    in-out property <string> recording-mode: "Recording Mode";
+    in-out property <string> recording-mode-hint: "Toggle starts/stops, Push to Talk records while held";
+    in-out property <string> recording-toggle: "Toggle";
+    in-out property <string> recording-ptt: "Push to Talk";
+
+    in-out property <string> developer-all: "All";
+    in-out property <string> developer-errors: "Errors";
+    in-out property <string> developer-warnings: "Warnings";
+    in-out property <string> developer-info: "Info";
+    in-out property <string> developer-debug: "Debug";
+    in-out property <string> developer-filter: "Filter by text…";
+    in-out property <string> developer-copy: "Copy";
+    in-out property <string> developer-clear: "Clear";
+    in-out property <string> developer-jump: "Jump to latest";
+    in-out property <string> developer-empty: "No logs yet";
+    in-out property <string> developer-no-match: "Nothing matches";
+
+    // Shared API key / engine key label
+    in-out property <string> engine-api-key: "API key";
+
+    // Setup wizard
+    in-out property <string> setup-skip: "Skip setup";
+    in-out property <string> setup-back: "Back";
+    in-out property <string> setup-next: "Next";
+    in-out property <string> setup-finish: "Start dictating";
+    in-out property <string> setup-recommended: "Recommended";
+    in-out property <string> setup-welcome: "Welcome to Typr";
+    in-out property <string> setup-welcome-text: "Speak, and Typr types it into any window. Setting it up takes a minute. First, the language of the interface:";
+    in-out property <string> setup-interface-en: "Interface in English";
+    in-out property <string> setup-interface-ru: "Интерфейс на русском";
+    in-out property <string> setup-engine-title: "How should speech become text?";
+    in-out property <string> setup-engine-text: "You can change this any time in Engine.";
+    in-out property <string> setup-engine-local: "Local model";
+    in-out property <string> setup-engine-local-about: "Runs on your computer — nothing leaves it, no API key needed. Downloads a ~0.5 GB model once.";
+    in-out property <string> setup-engine-local-cpu: "No compatible GPU found — will run on the processor, slower";
+    in-out property <string> setup-engine-groq-about: "Cloud, very fast; generous free tier";
+    in-out property <string> setup-engine-assemblyai-about: "Cloud, strong quality with clean punctuation; paid by usage";
+    in-out property <string> setup-engine-polza-about: "Cloud aggregator with access to multiple models";
+    in-out property <string> setup-local-title: "Download a model";
+    in-out property <string> setup-local-text: "Parakeet Ultra suits most people. If you go on, the download continues in the background.";
+    in-out property <string> setup-downloaded: "Downloaded";
+    in-out property <string> setup-get-key: "Get a key";
+    in-out property <string> setup-assemblyai-russian: "Universal-3.5 Pro doesn't understand Russian; choose Universal-2 for it.";
+    in-out property <string> setup-done-title: "Ready to dictate";
+    in-out property <string> setup-hotkey-hint: "Click the keys to change them";
+}

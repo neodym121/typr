@@ -1,0 +1,349 @@
+// Engine page (#section-engine): Local (models + runtime banner + GPU/CPU +
+// unload delay), Cloud providers (Groq, AssemblyAI, Polza), speech language,
+// and local fallback toggle.
+
+import { Card, PageHeader, PrefRow, Theme } from "../components/theme.slint";
+import { Strings } from "../components/i18n.slint";
+import {
+    AppButton, AppIconButton, AppLineEdit, BadgePill, DropdownBox,
+    LocalModelItem, LocalProgressBar, SegmentedControl, ToggleSwitch,
+} from "../components/widgets.slint";
+
+export component EnginePage inherits VerticalLayout {
+    // 0 = local, 1 = groq, 2 = assemblyai, 3 = polza
+    in property <int> engine-index: 1;
+
+    // Local panel state
+    in property <bool> local-supported: true;
+    in property <string> local-runtime-message: "";
+    in property <string> local-runtime-action: "";
+    in property <[LocalModelItem]> local-models;
+    // 0 = vulkan, 1 = cpu
+    in property <int> local-backend-index: 0;
+    in property <bool> vulkan-available: true;
+    in property <string> local-fallback-reason: "";
+    in property <string> local-unload-label: "After 5 minutes";
+    in property <bool> unload-dropdown-open: false;
+
+    // Cloud panel state
+    in property <string> groq-model-label: "Whisper Large v3 Turbo";
+    in property <bool> groq-dropdown-open: false;
+    in property <string> assemblyai-model-label: "Universal-3.5 Pro";
+    in property <bool> assemblyai-dropdown-open: false;
+    in-out property <string> polza-model: "openai/whisper-large-v3";
+    in-out property <string> polza-provider: "";
+
+    // Speech recognition language + fallback
+    in property <string> recognition-lang-label: "Detect automatically";
+    in property <bool> rec-lang-dropdown-open: false;
+    in-out property <bool> fallback-local: true;
+
+    callback engine-changed(int);
+    callback download-runtime();
+    callback download-model(string);
+    callback cancel-download(string);
+    callback make-model-default(string);
+    callback delete-model-clicked(string);
+    callback backend-changed(int);
+    callback open-unload-dropdown(length, length, length, length);
+    callback open-groq-dropdown(length, length, length, length);
+    callback open-assemblyai-dropdown(length, length, length, length);
+    callback polza-changed(string, string);
+    callback open-rec-lang-dropdown(length, length, length, length);
+    callback fallback-toggled(bool);
+
+    PageHeader {
+        title: Strings.engine-title;
+        description: Strings.engine-desc;
+    }
+
+    VerticalLayout {
+        padding-bottom: 16px;
+        SegmentedControl {
+            count: 4;
+            full-width: true;
+            active: root.engine-index;
+            label0: Strings.engine-local;
+            label1: "Groq";
+            label2: "AssemblyAI";
+            label3: "Polza";
+            selected(i) => { root.engine-changed(i); }
+        }
+    }
+
+    // ── Local Engine Panel ────────────────────────────────
+    if root.engine-index == 0: VerticalLayout {
+        spacing: 12px;
+
+        if !root.local-supported: Text {
+            text: Strings.local-unsupported;
+            font-size: 13px;
+            color: Theme.text-muted;
+            wrap: word-wrap;
+        }
+
+        if root.local-runtime-message != "": Rectangle {
+            border-radius: 12px;
+            background: Theme.accent-border;
+
+            Rectangle {
+                x: 1px;
+                y: 1px;
+                width: max(0px, parent.width - 2px);
+                height: max(0px, parent.height - 2px);
+                border-radius: 11px;
+                background: Theme.accent-subtle;
+            }
+
+            HorizontalLayout {
+                padding: 12px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 12px;
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.local-runtime-message;
+                    font-size: 12.5px;
+                    color: Theme.accent-light;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+
+                AppButton {
+                    text: root.local-runtime-action;
+                    compact: true;
+                    clicked => { root.download-runtime(); }
+                }
+            }
+        }
+
+        if root.local-models.length > 0: Card {
+            for model[idx] in root.local-models: VerticalLayout {
+                VerticalLayout {
+                    padding-top: 12px;
+                    padding-bottom: 12px;
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        spacing: 16px;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+
+                                Text {
+                                    text: model.name;
+                                    font-size: 14px;
+                                    font-weight: 500;
+                                    color: Theme.text-primary;
+                                    vertical-alignment: center;
+                                }
+
+                                if model.badge != "": VerticalLayout {
+                                    alignment: center;
+                                    BadgePill {
+                                        text: model.badge;
+                                    }
+                                }
+
+                                if model.is-default: VerticalLayout {
+                                    alignment: center;
+                                    BadgePill {
+                                        text: Strings.local-default-badge;
+                                        highlight: true;
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: model.about;
+                                font-size: 12px;
+                                color: Theme.text-muted;
+                                wrap: word-wrap;
+                            }
+
+                            Text {
+                                text: model.downloading && model.progress-text != ""
+                                    ? model.progress-text
+                                    : model.meta;
+                                font-size: 12px;
+                                color: Theme.text-faint;
+                            }
+
+                            if model.error != "": Text {
+                                text: model.error;
+                                font-size: 12px;
+                                color: Theme.accent-light;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        if root.local-supported && !model.installing: VerticalLayout {
+                            alignment: center;
+                            HorizontalLayout {
+                                spacing: 8px;
+
+                                if model.downloading: AppButton {
+                                    text: Strings.local-cancel;
+                                    compact: true;
+                                    clicked => { root.cancel-download("model:" + model.id); }
+                                }
+
+                                if !model.downloading && model.installed && !model.is-default: AppButton {
+                                    text: Strings.local-make-default;
+                                    compact: true;
+                                    clicked => { root.make-model-default(model.id); }
+                                }
+
+                                if !model.downloading && model.installed && model.confirming-delete: AppButton {
+                                    text: Strings.local-confirm-delete;
+                                    variant: "danger";
+                                    compact: true;
+                                    clicked => { root.delete-model-clicked(model.id); }
+                                }
+
+                                if !model.downloading && model.installed && !model.confirming-delete: AppIconButton {
+                                    icon-source: @image-url("../icons/trash-2.svg");
+                                    danger: true;
+                                    outlined: true;
+                                    clicked => { root.delete-model-clicked(model.id); }
+                                }
+
+                                if !model.downloading && !model.installed: AppButton {
+                                    text: Strings.local-download;
+                                    compact: true;
+                                    clicked => { root.download-model(model.id); }
+                                }
+                            }
+                        }
+                    }
+
+                    if model.downloading || model.installing: LocalProgressBar {
+                        value: model.progress;
+                        indeterminate: model.installing || model.indeterminate;
+                    }
+                }
+
+                if idx < root.local-models.length - 1: Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+            }
+        }
+
+        Card {
+            PrefRow {
+                name: Strings.local-acceleration;
+                hint: Strings.local-acceleration-hint;
+                error-text: root.local-fallback-reason;
+                SegmentedControl {
+                    count: 2;
+                    active: root.local-backend-index;
+                    label0: "Vulkan";
+                    label1: Strings.local-cpu;
+                    enabled0: root.vulkan-available;
+                    selected(i) => { root.backend-changed(i); }
+                }
+            }
+
+            PrefRow {
+                name: Strings.local-unload-after;
+                hint: Strings.local-unload-hint;
+                show-divider: false;
+                DropdownBox {
+                    width: 240px;
+                    current-text: root.local-unload-label;
+                    is-open: root.unload-dropdown-open;
+                    open-requested(x, y, w, h) => { root.open-unload-dropdown(x, y, w, h); }
+                }
+            }
+        }
+    }
+
+    // ── Cloud Engine Panel ────────────────────────────────
+    if root.engine-index != 0: Card {
+        if root.engine-index == 1: PrefRow {
+            name: Strings.engine-model;
+            hint: Strings.engine-model-hint;
+            show-divider: false;
+            DropdownBox {
+                width: 240px;
+                current-text: root.groq-model-label;
+                is-open: root.groq-dropdown-open;
+                open-requested(x, y, w, h) => { root.open-groq-dropdown(x, y, w, h); }
+            }
+        }
+
+        if root.engine-index == 2: PrefRow {
+            name: Strings.engine-model;
+            hint: Strings.engine-model-hint;
+            show-divider: false;
+            DropdownBox {
+                width: 240px;
+                current-text: root.assemblyai-model-label;
+                is-open: root.assemblyai-dropdown-open;
+                open-requested(x, y, w, h) => { root.open-assemblyai-dropdown(x, y, w, h); }
+            }
+        }
+
+        if root.engine-index == 3: VerticalLayout {
+            PrefRow {
+                name: Strings.engine-model-id;
+                hint: Strings.engine-polza-model-hint;
+                AppLineEdit {
+                    width: 240px;
+                    text <=> root.polza-model;
+                    placeholder: "openai/whisper-large-v3";
+                    edited(v) => { root.polza-changed(v, root.polza-provider); }
+                    blurred(v) => { root.polza-changed(v, root.polza-provider); }
+                }
+            }
+
+            PrefRow {
+                name: Strings.engine-provider-id;
+                hint: Strings.engine-provider-id-hint;
+                show-divider: false;
+                AppLineEdit {
+                    width: 240px;
+                    text <=> root.polza-provider;
+                    placeholder: Strings.engine-provider-id-placeholder;
+                    edited(v) => { root.polza-changed(root.polza-model, v); }
+                    blurred(v) => { root.polza-changed(root.polza-model, v); }
+                }
+            }
+        }
+    }
+
+    // ── Shared Recognition Language & Fallback Card ─────────
+    VerticalLayout {
+        padding-top: 12px;
+        Card {
+            PrefRow {
+                name: Strings.engine-recognition-language;
+                hint: Strings.engine-recognition-language-hint;
+                show-divider: root.engine-index != 0;
+                DropdownBox {
+                    width: 240px;
+                    current-text: root.recognition-lang-label;
+                    is-open: root.rec-lang-dropdown-open;
+                    open-requested(x, y, w, h) => { root.open-rec-lang-dropdown(x, y, w, h); }
+                }
+            }
+
+            if root.engine-index != 0: PrefRow {
+                name: Strings.engine-fallback;
+                hint: Strings.engine-fallback-hint;
+                show-divider: false;
+                ToggleSwitch {
+                    checked <=> root.fallback-local;
+                    toggled(v) => { root.fallback-toggled(v); }
+                }
+            }
+        }
+    }
+}

@@ -1,4 +1,4 @@
-//! Single-instance enforcement without Tauri.
+//! Single-instance enforcement using a per-session named mutex and IPC window.
 //!
 //! Acquires a per-session named mutex on Windows. A second launch detects the
 //! existing mutex, asks the running process's hidden IPC window to show the

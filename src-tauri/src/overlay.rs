@@ -7,7 +7,7 @@
 //!
 //! On Windows it is a native click-through layered window drawn in Rust, so
 //! Typr needs no WebView (and no browser process) while it sits in the tray.
-//! Other platforms keep the original WebView overlay (`src/overlay.html`).
+//! Other platforms have no native indicator; the window logic above is Windows-only.
 
 use crate::settings::IndicatorPosition;
 use std::f32::consts::{FRAC_PI_4, PI, TAU};
@@ -469,7 +469,7 @@ mod native {
     }
 
     /// The primary screen's work area (without the taskbar) in physical
-    /// pixels and its scale, the way Tauri reads them.
+    /// pixels and its scale, the way the desktop reports them.
     pub(super) unsafe fn primary_work_area() -> Option<(ScreenRect, f64)> {
         let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
         if monitor.is_null() {

@@ -1,0 +1,455 @@
+// History page (#section-history): Open folder, Keep recordings + Upload toolbar,
+// status line, day-grouped entries with native audio player, copy-on-click text,
+// redo post-processing, delete button, and empty state card.
+
+import { Card, Theme } from "../components/theme.slint";
+import { Strings } from "../components/i18n.slint";
+import { AppButton, AppIconButton, DropdownBox, HistoryItem } from "../components/widgets.slint";
+
+component HistoryAudioRow inherits HorizontalLayout {
+    in property <HistoryItem> entry;
+    callback toggle-play(string);
+    callback seek(string, float);
+
+    height: 28px;
+    spacing: 10px;
+
+    play-ta := TouchArea {
+        width: 26px;
+        height: 26px;
+        mouse-cursor: pointer;
+        clicked => { root.toggle-play(root.entry.id); }
+
+        Rectangle {
+            width: 26px;
+            height: 26px;
+            border-radius: 13px;
+            background: root.entry.playing
+                ? Theme.active-fill
+                : (play-ta.has-hover ? Theme.hover-fill : transparent);
+            border-width: 1px;
+            border-color: root.entry.playing ? Theme.border-hover : Theme.border-card-strong;
+
+            Image {
+                x: root.entry.playing ? 6.5px : 7.5px;
+                y: 6.5px;
+                source: root.entry.playing
+                    ? @image-url("../icons/pause.svg")
+                    : @image-url("../icons/play.svg");
+                width: 13px;
+                height: 13px;
+                image-fit: contain;
+                colorize: root.entry.playing || play-ta.has-hover
+                    ? Theme.text-primary
+                    : Theme.text-secondary;
+            }
+        }
+    }
+
+    // Scrubber slider (mouse click & drag maps x/width to 0.0..=1.0)
+    slider-ta := TouchArea {
+        horizontal-stretch: 1;
+        height: 18px;
+        enabled: root.entry.audio-ready && !root.entry.audio-loading;
+        mouse-cursor: self.enabled ? pointer : default;
+        pointer-event(ev) => {
+            if self.enabled && (ev.kind == PointerEventKind.down || (self.pressed && ev.kind == PointerEventKind.move)) {
+                root.seek(
+                    root.entry.id,
+                    max(0.0, min(1.0, self.mouse-x / max(1px, self.width)))
+                );
+            }
+        }
+
+        // 3px track centered vertically in 18px hit target
+        Rectangle {
+            x: 0px;
+            y: 7.5px;
+            width: parent.width;
+            height: 3px;
+            border-radius: 1.5px;
+            background: Theme.surface-raised;
+
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: parent.width * max(0.0, min(1.0, root.entry.audio-progress));
+                height: parent.height;
+                border-radius: 1.5px;
+                background: root.entry.audio-ready ? Theme.text-secondary : Theme.text-faint;
+            }
+        }
+
+        if root.entry.audio-ready: Rectangle {
+            property <length> knob-x: (parent.width - 10px) * max(0.0, min(1.0, root.entry.audio-progress));
+            x: self.knob-x;
+            y: 4px;
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
+            background: Theme.text-primary;
+            opacity: slider-ta.has-hover || slider-ta.pressed ? 1.0 : 0.0;
+            animate opacity { duration: 120ms; }
+        }
+    }
+
+    Text {
+        min-width: 76px;
+        text: root.entry.audio-time;
+        font-family: "Consolas";
+        font-size: 11.5px;
+        color: Theme.text-muted;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+}
+
+export component HistoryPage inherits VerticalLayout {
+    in property <string> limit-label: "20";
+    in property <bool> limit-dropdown-open: false;
+    in property <string> upload-label: Strings.history-upload;
+    in property <bool> uploading: false;
+    in property <string> status-text: "";
+    in property <bool> status-error: false;
+    in property <[HistoryItem]> entries;
+
+    callback open-folder();
+    callback open-limit-dropdown(length, length, length, length);
+    callback upload-clicked();
+    callback copy-entry-text(string, bool); // id, is-processed
+    callback postprocess-entry(string);
+    callback delete-entry(string);
+    callback toggle-audio(string);
+    callback seek-audio(string, float);
+
+    spacing: 14px;
+
+    // Header row with Open folder button
+    HorizontalLayout {
+        spacing: 16px;
+        alignment: stretch;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 6px;
+            Text {
+                text: Strings.history-title;
+                font-family: "Source Serif 4";
+                font-size: 30px;
+                font-weight: 400;
+                letter-spacing: -0.3px;
+                color: Theme.text-primary;
+                wrap: word-wrap;
+            }
+            Text {
+                text: Strings.history-desc;
+                font-size: 15px;
+                color: Theme.text-muted;
+                wrap: word-wrap;
+            }
+        }
+
+        VerticalLayout {
+            alignment: start;
+            padding-top: 6px;
+            AppButton {
+                text: Strings.history-open-folder;
+                has-icon: true;
+                icon-source: @image-url("../icons/folder-open.svg");
+                clicked => { root.open-folder(); }
+            }
+        }
+    }
+
+    // Toolbar: Keep recordings limit card + Upload file tall button
+    HorizontalLayout {
+        spacing: 14px;
+
+        Rectangle {
+            horizontal-stretch: 1;
+            height: 50px;
+            border-radius: 12px;
+            background: Theme.border-card;
+
+            Rectangle {
+                x: 1px;
+                y: 1px;
+                width: max(0px, parent.width - 2px);
+                height: max(0px, parent.height - 2px);
+                border-radius: 11px;
+                background: Theme.surface-card;
+            }
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 12px;
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: Strings.history-keep;
+                    font-size: 14px;
+                    font-weight: 500;
+                    color: Theme.text-primary;
+                    vertical-alignment: center;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    DropdownBox {
+                        width: 84px;
+                        current-text: root.limit-label;
+                        is-open: root.limit-dropdown-open;
+                        open-requested(x, y, w, h) => { root.open-limit-dropdown(x, y, w, h); }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            AppButton {
+                width: 100%;
+                custom-height: 50px;
+                text: root.upload-label;
+                has-icon: true;
+                icon-source: @image-url("../icons/upload.svg");
+                btn-enabled: !root.uploading;
+                clicked => { root.upload-clicked(); }
+            }
+        }
+    }
+
+    if root.status-text != "": Text {
+        text: root.status-text;
+        font-size: 12.5px;
+        color: root.status-error ? Theme.accent-light : Theme.text-muted;
+        wrap: word-wrap;
+    }
+
+    if root.entries.length == 0: Card {
+        pad-y: 28px;
+        VerticalLayout {
+            spacing: 6px;
+            Text {
+                text: Strings.history-empty;
+                font-size: 14px;
+                font-weight: 500;
+                color: Theme.text-primary;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: Strings.history-empty-hint;
+                font-size: 13px;
+                color: Theme.text-muted;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    if root.entries.length > 0: VerticalLayout {
+        spacing: 8px;
+
+        for entry in root.entries: VerticalLayout {
+            spacing: 6px;
+
+            if entry.show-day-header: VerticalLayout {
+                padding-top: 8px;
+                padding-bottom: 2px;
+                padding-left: 2px;
+                Text {
+                    text: entry.day-label;
+                    font-size: 12px;
+                    font-weight: 500;
+                    color: Theme.text-muted;
+                }
+            }
+
+            Rectangle {
+                border-radius: 12px;
+                background: (entry.copied-orig || entry.copied-proc) ? Theme.accent-border : Theme.border-card;
+
+                Rectangle {
+                    x: 1px;
+                    y: 1px;
+                    width: max(0px, parent.width - 2px);
+                    height: max(0px, parent.height - 2px);
+                    border-radius: 11px;
+                    background: Theme.surface-card;
+                }
+
+                VerticalLayout {
+                    padding-top: 8px;
+                    padding-bottom: 9px;
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    spacing: 6px;
+
+                    // Entry header: time, source file or model, copied flash, actions
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            text: entry.time-text;
+                            font-family: "Consolas";
+                            font-size: 11.5px;
+                            color: Theme.text-faint;
+                            vertical-alignment: center;
+                        }
+
+                        if entry.has-file: HorizontalLayout {
+                            spacing: 4px;
+                            VerticalLayout {
+                                alignment: center;
+                                Image {
+                                    source: @image-url("../icons/upload.svg");
+                                    width: 12px;
+                                    height: 12px;
+                                    image-fit: contain;
+                                    colorize: Theme.text-faint;
+                                }
+                            }
+                            Text {
+                                text: entry.file-name;
+                                font-size: 12px;
+                                color: Theme.text-muted;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+
+                        if !entry.has-file: Text {
+                            text: entry.model;
+                            font-size: 12px;
+                            color: Theme.text-muted;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        Rectangle { horizontal-stretch: 1; }
+
+                        if entry.copied-orig || entry.copied-proc: Text {
+                            text: Strings.history-copied;
+                            font-size: 11.5px;
+                            font-weight: 500;
+                            color: Theme.accent-light;
+                            vertical-alignment: center;
+                        }
+
+                        AppIconButton {
+                            width: 24px;
+                            height: 24px;
+                            icon-source: @image-url("../icons/sparkles.svg");
+                            btn-enabled: !entry.processing;
+                            clicked => { root.postprocess-entry(entry.id); }
+                        }
+
+                        AppIconButton {
+                            width: 24px;
+                            height: 24px;
+                            icon-source: @image-url("../icons/trash-2.svg");
+                            danger: true;
+                            clicked => { root.delete-entry(entry.id); }
+                        }
+                    }
+
+                    // Original dictated text (click copies to clipboard)
+                    orig-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.copy-entry-text(entry.id, false); }
+                        Rectangle {
+                            border-radius: 6px;
+                            background: entry.copied-orig ? Theme.accent-soft
+                                : (orig-ta.has-hover ? Theme.hover-card-fill : transparent);
+                            HorizontalLayout {
+                                padding: 4px;
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                Text {
+                                    text: entry.text;
+                                    font-size: 13.5px;
+                                    color: Theme.text-primary;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+
+                    // Native audio player row
+                    if entry.has-audio: HistoryAudioRow {
+                        entry: entry;
+                        toggle-play(id) => { root.toggle-audio(id); }
+                        seek(id, ratio) => { root.seek-audio(id, ratio); }
+                    }
+
+                    // Post-processed block
+                    if entry.processing || entry.has-processed: VerticalLayout {
+                        padding-top: 4px;
+                        spacing: 4px;
+
+                        Rectangle { height: 1px; background: Theme.border; }
+
+                        if entry.processing: Text {
+                            text: Strings.history-processing;
+                            font-size: 12px;
+                            color: Theme.text-muted;
+                        }
+
+                        if !entry.processing && entry.has-processed: VerticalLayout {
+                            spacing: 4px;
+
+                            HorizontalLayout {
+                                spacing: 5px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Image {
+                                        source: @image-url("../icons/sparkles.svg");
+                                        width: 12px;
+                                        height: 12px;
+                                        image-fit: contain;
+                                        colorize: Theme.accent-light;
+                                    }
+                                }
+                                Text {
+                                    text: Strings.history-processed;
+                                    font-size: 11.5px;
+                                    font-weight: 500;
+                                    color: Theme.text-muted;
+                                }
+                            }
+
+                            proc-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.copy-entry-text(entry.id, true); }
+                                Rectangle {
+                                    border-radius: 6px;
+                                    background: entry.copied-proc ? Theme.accent-soft
+                                        : (proc-ta.has-hover ? Theme.hover-card-fill : transparent);
+                                    HorizontalLayout {
+                                        padding: 4px;
+                                        padding-left: 6px;
+                                        padding-right: 6px;
+                                        Text {
+                                            text: entry.processed;
+                                            font-size: 13.5px;
+                                            color: Theme.text-primary;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if entry.error != "": Text {
+                        text: entry.error;
+                        font-size: 12px;
+                        color: Theme.accent-light;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,6 +1,6 @@
 //! System-wide key-combination hotkeys via Win32 `RegisterHotKey`.
 //!
-//! Replaces `tauri-plugin-global-shortcut` for ordinary modifier+key shortcuts
+//! Native global key-combination shortcuts
 //! (modifiers alone live in `modifier_hotkey.rs`, mouse buttons in `mouse.rs`).
 //! Each registered hotkey belongs to one `Slot`, runs on a dedicated hidden
 //! message-only window thread, detects releases with a lightweight 10 ms timer
