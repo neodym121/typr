@@ -11,7 +11,7 @@ crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
-slint-build = "=1.18.1"
+slint-build = "=1.19.1"
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
@@ -43,9 +43,9 @@ tar = "0.4"
 # layered window (ask/native), no WebView. Pinned exactly: the window uses
 # two internal hooks of this version (the mouse cursor, and StyledText built
 # from our own Markdown parser)
-slint = { version = "=1.18.1", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-systemfonts"] }
-i-slint-core = { version = "=1.18.1", default-features = false }
-i-slint-common = { version = "=1.18.1", default-features = false }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-systemfonts"] }
+i-slint-core = { version = "=1.19.1", default-features = false }
+i-slint-common = { version = "=1.19.1", default-features = false }
 
 # Cloud uploads are packed as FLAC (lossless, about half of WAV)
 flacenc = { version = "0.5", default-features = false }

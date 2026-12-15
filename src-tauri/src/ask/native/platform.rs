@@ -20,7 +20,7 @@ use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use i_slint_core::cursor::MouseCursorInner;
+use i_slint_core::cursor::{MouseCursorHandling, MouseCursorInner};
 use i_slint_core::items::BuiltInMouseCursor;
 use i_slint_core::window::WindowAdapterInternal;
 use slint::platform::software_renderer::{PremultipliedRgbaColor, RepaintBufferType, SoftwareRenderer, TargetPixel};
@@ -689,7 +689,7 @@ impl WindowAdapter for NativeWindow {
 }
 
 impl WindowAdapterInternal for NativeWindow {
-    fn set_mouse_cursor(&self, cursor: MouseCursorInner) {
+    fn set_mouse_cursor(&self, cursor: MouseCursorInner) -> MouseCursorHandling {
         let pointer = match cursor {
             MouseCursorInner::BuiltIn(BuiltInMouseCursor::Pointer) => Pointer::Hand,
             MouseCursorInner::BuiltIn(BuiltInMouseCursor::Text) => Pointer::Text,
@@ -698,6 +698,7 @@ impl WindowAdapterInternal for NativeWindow {
         if self.pointer.replace(pointer) != pointer && self.tracking.get() {
             self.update_cursor();
         }
+        MouseCursorHandling::Platform
     }
 }
 

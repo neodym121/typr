@@ -661,7 +661,7 @@ pub fn styled(lines: &[Vec<Inline>], ink: &Ink, bold: bool) -> slint::StyledText
         })
         .collect();
     // SAFETY: `slint::StyledText` is `#[repr(transparent)]` over exactly this
-    // vector of paragraphs (i-slint-core 1.18.1, pinned in Cargo.toml; the
+    // vector of paragraphs (i-slint-core 1.19.1, pinned in Cargo.toml; the
     // test below checks it against Slint's own Markdown parser). Building it
     // here keeps our parser's rules and never lets the model's text be read
     // as Markdown or HTML a second time.
