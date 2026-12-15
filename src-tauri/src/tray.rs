@@ -459,9 +459,10 @@ mod imp {
         DefWindowProcW(hwnd, msg, wparam, lparam)
     }
 
-    unsafe fn create_tray_icon() -> HICON {
-        let sm = GetSystemMetrics(SM_CXSMICON).max(16) as u32;
-        let Some((_, frame)) = select_ico_frame(ICON_BYTES, sm) else {
+    /// Loads `icon.ico` resized to `target_px` (for tray icons or window icons).
+    pub unsafe fn load_app_icon(target_px: u32) -> HICON {
+        let px = target_px.max(16);
+        let Some((_, frame)) = select_ico_frame(ICON_BYTES, px) else {
             return ptr::null_mut();
         };
         CreateIconFromResourceEx(
@@ -469,10 +470,15 @@ mod imp {
             frame.len() as u32,
             1,
             0x0003_0000,
-            sm as i32,
-            sm as i32,
+            px as i32,
+            px as i32,
             LR_DEFAULTCOLOR,
         )
+    }
+
+    unsafe fn create_tray_icon() -> HICON {
+        let sm = GetSystemMetrics(SM_CXSMICON).max(16) as u32;
+        load_app_icon(sm)
     }
 
     pub fn start<F>(core: &CoreApp, on_action: F) -> Result<TrayHandle, String>
@@ -622,6 +628,8 @@ mod imp {
     }
 }
 
+#[cfg(target_os = "windows")]
+pub use imp::load_app_icon;
 pub use imp::{start, TrayHandle};
 
 #[cfg(test)]

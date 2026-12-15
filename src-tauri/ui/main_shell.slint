@@ -1,0 +1,193 @@
+// Native Main Window Slint shell (Stage 3): verifies custom embedded TTF
+// fonts (Inter Regular/Medium/SemiBold, Source Serif 4), SVG icons/flags, and
+// frameless chrome layout tokens from src/style.css before Stage 4 builds out
+// all 6 sections, Settings modal, and Setup wizard.
+
+import "fonts/Inter-Regular.ttf";
+import "fonts/Inter-Medium.ttf";
+import "fonts/Inter-SemiBold.ttf";
+import "fonts/SourceSerif4-Regular.ttf";
+
+export global Theme {
+    out property <color> bg: #262624;
+    out property <color> surface: #1f1e1d;
+    out property <color> surface-raised: #2d2d2a;
+    out property <color> surface-subtle: #33332f;
+    out property <color> border: #f8f8f614;
+    out property <color> border-strong: #f8f8f629;
+    out property <color> text: #d6d4cb;
+    out property <color> text-strong: #f8f8f6;
+    out property <color> text-muted: #9c9a92;
+    out property <color> accent: #d97757;
+    out property <color> accent-hover: #c56547;
+    out property <color> danger: #e5534b;
+    out property <color> ready: #3fb950;
+}
+
+export component MainShell inherits Window {
+    title: "Typr";
+    default-font-family: "Inter";
+    default-font-size: 13.5px;
+    background: Theme.bg;
+    no-frame: true;
+
+    callback start-drag();
+    callback minimize-window();
+    callback close-window();
+
+    HorizontalLayout {
+        // Sidebar shell (196px, slightly recessed #1f1e1d matching src/style.css)
+        Rectangle {
+            width: 196px;
+            background: Theme.surface;
+
+            TouchArea {
+                pointer-event(event) => {
+                    if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                        root.start-drag();
+                    }
+                }
+            }
+
+            VerticalLayout {
+                padding: 18px;
+                spacing: 14px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+
+                    Image {
+                        source: @image-url("assets/logo.svg");
+                        width: 30px;
+                        height: 30px;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Text {
+                            text: "Typr";
+                            font-size: 15px;
+                            font-weight: 600;
+                            color: Theme.text-strong;
+                        }
+                        Text {
+                            text: "v3.8.2";
+                            font-size: 11px;
+                            color: Theme.text-muted;
+                        }
+                    }
+                }
+
+                Rectangle { vertical-stretch: 1; }
+            }
+
+            // Right hairline border
+            Rectangle {
+                x: parent.width - 1px;
+                width: 1px;
+                height: 100%;
+                background: Theme.border;
+            }
+        }
+
+        // Main content column shell
+        VerticalLayout {
+            horizontal-stretch: 1;
+
+            // Top chrome bar (drag strip + minimize / close buttons)
+            Rectangle {
+                height: 44px;
+
+                TouchArea {
+                    pointer-event(event) => {
+                        if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                            root.start-drag();
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-top: 8px;
+                    padding-right: 12px;
+                    spacing: 4px;
+                    alignment: end;
+
+                    min-area := TouchArea {
+                        width: 30px;
+                        height: 28px;
+                        mouse-cursor: pointer;
+                        clicked => { root.minimize-window(); }
+                        Rectangle {
+                            border-radius: 6px;
+                            background: min-area.has-hover ? #f8f8f614 : transparent;
+                            Image {
+                                source: @image-url("icons/minus.svg");
+                                width: 14px;
+                                height: 14px;
+                                colorize: min-area.has-hover ? Theme.text-strong : Theme.text-muted;
+                            }
+                        }
+                    }
+
+                    close-area := TouchArea {
+                        width: 30px;
+                        height: 28px;
+                        mouse-cursor: pointer;
+                        clicked => { root.close-window(); }
+                        Rectangle {
+                            border-radius: 6px;
+                            background: close-area.has-hover ? #e5534b33 : transparent;
+                            Image {
+                                source: @image-url("icons/x.svg");
+                                width: 14px;
+                                height: 14px;
+                                colorize: close-area.has-hover ? Theme.text-strong : Theme.text-muted;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Sample typography & asset check region for Stage 3 verification
+            VerticalLayout {
+                padding-left: 32px;
+                padding-right: 32px;
+                padding-top: 8px;
+                spacing: 12px;
+
+                Text {
+                    text: "Основы / Basics";
+                    font-family: "Source Serif 4";
+                    font-size: 26px;
+                    font-weight: 400;
+                    color: Theme.text-strong;
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    Image {
+                        source: @image-url("icons/mic.svg");
+                        width: 18px;
+                        height: 18px;
+                        colorize: Theme.accent;
+                    }
+                    Image {
+                        source: @image-url("flags/1f1f7-1f1fa.svg");
+                        width: 18px;
+                        height: 18px;
+                    }
+                    Text {
+                        text: "Готов к записи · Ready";
+                        font-size: 13.5px;
+                        font-weight: 500;
+                        color: Theme.text;
+                    }
+                }
+            }
+
+            Rectangle { vertical-stretch: 1; }
+        }
+    }
+}

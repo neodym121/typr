@@ -3,6 +3,8 @@ pub mod settings;
 pub mod logger;
 pub mod net;
 pub mod audio;
+pub mod native_slint;
+pub mod main_window;
 pub mod transcribe_groq;
 pub mod transcribe_polza;
 pub mod transcribe_assemblyai;

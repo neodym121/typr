@@ -5,6 +5,13 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use hound::{SampleFormat, WavSpec, WavWriter};
 use std::io::Cursor;
 use std::sync::{Arc, Mutex, MutexGuard};
+use symphonia::core::audio::SampleBuffer;
+use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
+use symphonia::core::errors::Error as SymphoniaError;
+use symphonia::core::formats::FormatOptions;
+use symphonia::core::io::MediaSourceStream;
+use symphonia::core::meta::MetadataOptions;
+use symphonia::core::probe::Hint;
 
 /// Whisper works on 16 kHz mono audio
 pub const TARGET_SAMPLE_RATE: u32 = 16000;
@@ -161,7 +168,7 @@ fn pick_device(microphone: &str) -> Result<cpal::Device, String> {
 }
 
 /// One sample per frame: the average of its channels.
-fn mix_to_mono(interleaved: Vec<f32>, channels: u16) -> Vec<f32> {
+pub fn mix_to_mono(interleaved: Vec<f32>, channels: u16) -> Vec<f32> {
     if channels <= 1 {
         return interleaved;
     }
@@ -169,6 +176,22 @@ fn mix_to_mono(interleaved: Vec<f32>, channels: u16) -> Vec<f32> {
         .chunks(usize::from(channels))
         .map(|frame| frame.iter().sum::<f32>() / frame.len() as f32)
         .collect()
+}
+
+/// Audio decoded into interleaved 32-bit float samples at its native sample rate.
+#[derive(Debug, Clone)]
+pub struct DecodedAudio {
+    pub samples: Vec<f32>,
+    pub sample_rate: u32,
+    pub channels: u16,
+}
+
+impl DecodedAudio {
+    pub fn duration_secs(&self) -> f32 {
+        let ch = usize::from(self.channels.max(1));
+        let rate = self.sample_rate.max(1) as f32;
+        (self.samples.len() / ch) as f32 / rate
+    }
 }
 
 /// How a recording is packed for a cloud service, and what an uploaded file
@@ -312,42 +335,152 @@ pub fn encode_flac(samples: &[f32]) -> Result<Vec<u8>, String> {
     Ok(sink.into_inner())
 }
 
-/// The samples of a WAV file, mono at 16 kHz like a recording: any rate,
-/// 8–32-bit PCM or float.
-pub fn decode_wav(bytes: &[u8]) -> Result<Vec<f32>, String> {
+fn decode_wav_raw(bytes: &[u8]) -> Result<DecodedAudio, String> {
     let mut reader = hound::WavReader::new(Cursor::new(bytes))
         .map_err(|e| format!("The file isn't a WAV file Typr can read: {}", e))?;
     let spec = reader.spec();
     let channels = spec.channels.max(1);
-    let mono = match spec.sample_format {
-        SampleFormat::Float => {
-            let samples: Result<Vec<f32>, _> = reader.samples::<f32>().collect();
-            mix_to_mono(
-                samples.map_err(|e| format!("Failed to read the WAV samples: {}", e))?,
-                channels,
-            )
-        }
+    let sample_rate = spec.sample_rate.max(1);
+    let samples = match spec.sample_format {
+        SampleFormat::Float => reader
+            .samples::<f32>()
+            .collect::<Result<Vec<f32>, _>>()
+            .map_err(|e| format!("Failed to read the WAV samples: {}", e))?,
         SampleFormat::Int => {
             // 8-bit WAV is unsigned, but hound hands it out signed
             let scale = (1i64 << spec.bits_per_sample.saturating_sub(1).min(31)) as f32;
-            let samples: Result<Vec<f32>, _> = reader
+            reader
                 .samples::<i32>()
                 .map(|sample| sample.map(|value| value as f32 / scale))
-                .collect();
-            mix_to_mono(
-                samples.map_err(|e| format!("Failed to read the WAV samples: {}", e))?,
-                channels,
-            )
+                .collect::<Result<Vec<f32>, _>>()
+                .map_err(|e| format!("Failed to read the WAV samples: {}", e))?
         }
     };
-    let rate = spec.sample_rate.max(1);
+    Ok(DecodedAudio { samples, sample_rate, channels })
+}
+
+fn decode_with_symphonia(hint_ext: Option<&str>, bytes: &[u8]) -> Result<DecodedAudio, String> {
+    let mut hint = Hint::new();
+    if let Some(ext) = hint_ext.map(|e| e.trim().trim_start_matches('.')).filter(|e| !e.is_empty()) {
+        hint.with_extension(ext);
+    }
+    let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes.to_vec())), Default::default());
+    let probed = symphonia::default::get_probe()
+        .format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default())
+        .map_err(|e| format!("Unsupported or invalid audio format: {}", e))?;
+
+    let mut format = probed.format;
+    let track = format
+        .tracks()
+        .iter()
+        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+        .ok_or_else(|| "No readable audio track found in the file".to_string())?;
+    let track_id = track.id;
+    let mut sample_rate = track.codec_params.sample_rate.unwrap_or(0);
+    let mut channels = track.codec_params.channels.map(|c| c.count() as u16).unwrap_or(0);
+
+    let mut decoder = symphonia::default::get_codecs()
+        .make(&track.codec_params, &DecoderOptions::default())
+        .map_err(|e| format!("Unsupported audio codec: {}", e))?;
+
+    let mut out = Vec::new();
+    let mut sample_buf: Option<SampleBuffer<f32>> = None;
+
+    loop {
+        let packet = match format.next_packet() {
+            Ok(packet) => packet,
+            Err(SymphoniaError::IoError(err)) if err.kind() == std::io::ErrorKind::UnexpectedEof => {
+                break;
+            }
+            Err(SymphoniaError::ResetRequired) => {
+                decoder.reset();
+                continue;
+            }
+            Err(e) => return Err(format!("Failed while reading audio packets: {}", e)),
+        };
+        if packet.track_id() != track_id {
+            continue;
+        }
+        match decoder.decode(&packet) {
+            Ok(decoded) => {
+                let spec = *decoded.spec();
+                if sample_rate == 0 {
+                    sample_rate = spec.rate;
+                }
+                if channels == 0 {
+                    channels = spec.channels.count() as u16;
+                }
+                let buf = sample_buf.get_or_insert_with(|| {
+                    SampleBuffer::<f32>::new(decoded.capacity().max(decoded.frames()) as u64, spec)
+                });
+                let needed_samples = decoded.frames().saturating_mul(spec.channels.count());
+                if buf.capacity() < needed_samples {
+                    *buf = SampleBuffer::<f32>::new(
+                        decoded.frames().max(decoded.capacity()) as u64,
+                        spec,
+                    );
+                }
+                buf.copy_interleaved_ref(decoded);
+                out.extend_from_slice(buf.samples());
+            }
+            Err(SymphoniaError::DecodeError(msg)) => {
+                log::debug!("Skipping malformed audio frame: {}", msg);
+            }
+            Err(SymphoniaError::ResetRequired) => {
+                decoder.reset();
+            }
+            Err(e) => return Err(format!("Failed to decode audio: {}", e)),
+        }
+    }
+
+    if out.is_empty() {
+        return Err("The audio file contained no playable samples".to_string());
+    }
+    Ok(DecodedAudio {
+        samples: out,
+        sample_rate: sample_rate.max(1),
+        channels: channels.max(1),
+    })
+}
+
+/// Decodes WAV, FLAC, MP3, M4A/AAC, or Ogg Vorbis bytes into interleaved float
+/// samples at their native sample rate and channel count.
+pub fn decode_audio(hint_ext: Option<&str>, bytes: &[u8]) -> Result<DecodedAudio, String> {
+    let is_wav = hint_ext.is_some_and(|e| e.trim().trim_start_matches('.').eq_ignore_ascii_case("wav"))
+        || (bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE");
+    if is_wav {
+        if let Ok(decoded) = decode_wav_raw(bytes) {
+            return Ok(decoded);
+        }
+    }
+    decode_with_symphonia(hint_ext, bytes)
+}
+
+/// Converts any supported audio file bytes (`name` gives its extension hint)
+/// into 16 kHz mono 16-bit PCM WAV bytes for local or Polza transcription.
+pub fn convert_to_wav_16k(name: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let ext = name.rsplit_once('.').map(|(_, ext)| ext);
+    let decoded = decode_audio(ext, bytes)?;
+    let mono = mix_to_mono(decoded.samples, decoded.channels);
+    let resampled = resample(&mono, decoded.sample_rate, TARGET_SAMPLE_RATE);
+    if resampled.is_empty() {
+        return Err("The file holds no audio".to_string());
+    }
+    encode_wav(&resampled)
+}
+
+/// The samples of a WAV file, mono at 16 kHz like a recording: any rate,
+/// 8–32-bit PCM or float.
+pub fn decode_wav(bytes: &[u8]) -> Result<Vec<f32>, String> {
+    let decoded = decode_wav_raw(bytes)?;
+    let mono = mix_to_mono(decoded.samples, decoded.channels);
     log::info!(
         "WAV file: {} Hz, {} channel(s), {:.1} s",
-        rate,
-        channels,
-        mono.len() as f32 / rate as f32
+        decoded.sample_rate,
+        decoded.channels,
+        mono.len() as f32 / decoded.sample_rate as f32
     );
-    Ok(resample(&mono, rate, TARGET_SAMPLE_RATE))
+    Ok(resample(&mono, decoded.sample_rate, TARGET_SAMPLE_RATE))
 }
 
 fn to_dbfs(amplitude: f32) -> f32 {
@@ -361,8 +494,8 @@ fn to_dbfs(amplitude: f32) -> f32 {
 /// Converts `input` from `from` Hz to `to` Hz, each output sample a straight
 /// line between the two input samples around it. Plain, but enough for
 /// speech going to a recognizer.
-fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
-    if from == to || input.is_empty() {
+pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
+    if from == 0 || to == 0 || from == to || input.is_empty() {
         return input.to_vec();
     }
     let step = f64::from(from) / f64::from(to);
@@ -461,6 +594,29 @@ mod tests {
         assert_eq!(AudioFormat::Ogg.file_name(), "audio.ogg");
         assert_eq!(AudioFormat::Ogg.mime(), "audio/ogg");
         assert_eq!(AudioFormat::M4a.mime(), "audio/mp4");
+    }
+
+    #[test]
+    fn test_flac_decodes_and_converts_to_wav_16k() {
+        // Use an exact multiple of flacenc's 4096-sample block size so STREAMINFO
+        // has min == max block size matching Symphonia's fixed-block check.
+        let mut samples = tone();
+        samples.resize(4096 * 4, 0.0);
+        let flac = encode(&samples, AudioFormat::Flac).unwrap();
+        let decoded = decode_audio(Some("flac"), &flac.bytes).unwrap();
+        assert_eq!(decoded.sample_rate, TARGET_SAMPLE_RATE);
+        assert_eq!(decoded.channels, 1);
+        assert_eq!(decoded.samples.len(), samples.len());
+
+        let wav = convert_to_wav_16k("clip.flac", &flac.bytes).unwrap();
+        assert_eq!(&wav[..4], b"RIFF");
+
+        // Verify Symphonia's own pipeline also decodes standard PCM WAV directly.
+        let symph_wav = decode_with_symphonia(Some("wav"), &wav).unwrap();
+        assert_eq!(symph_wav.sample_rate, TARGET_SAMPLE_RATE);
+        assert_eq!(symph_wav.samples.len(), samples.len());
+
+        assert!(decode_audio(None, b"garbage").is_err());
     }
 
     #[test]

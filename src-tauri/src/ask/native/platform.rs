@@ -23,37 +23,34 @@ use std::time::{Duration, Instant};
 use i_slint_core::cursor::{MouseCursorHandling, MouseCursorInner};
 use i_slint_core::items::BuiltInMouseCursor;
 use i_slint_core::window::WindowAdapterInternal;
-use slint::platform::software_renderer::{PremultipliedRgbaColor, RepaintBufferType, SoftwareRenderer, TargetPixel};
-use slint::platform::{Clipboard, Key, Platform, PointerEventButton, Renderer, WindowAdapter, WindowEvent};
-use slint::{LogicalPosition, LogicalSize, PhysicalSize, PlatformError, SharedString, Window};
+use slint::platform::software_renderer::{RepaintBufferType, SoftwareRenderer};
+use slint::platform::{Clipboard, Platform, PointerEventButton, Renderer, WindowAdapter, WindowEvent};
+use slint::{LogicalPosition, LogicalSize, PhysicalSize, PlatformError, Window};
 use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::DwmFlush;
-use windows_sys::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, ScreenToClient, SelectObject,
-    AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
-};
+use windows_sys::Win32::Graphics::Gdi::{ScreenToClient, AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Threading::{
-    AttachThreadInput, CreateWaitableTimerExW, GetCurrentThreadId, SetWaitableTimer,
-    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE, TIMER_ALL_ACCESS,
-};
+use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyState, MapVirtualKeyW, SetFocus, TrackMouseEvent, MAPVK_VSC_TO_VK_EX, TME_LEAVE,
-    TRACKMOUSEEVENT, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F4, VK_HOME,
-    VK_INSERT, VK_LCONTROL, VK_LEFT, VK_LSHIFT, VK_MENU, VK_NEXT, VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT,
-    VK_RSHIFT, VK_SHIFT, VK_TAB, VK_UP,
+    SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_F4,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetForegroundWindow,
-    GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow, KillTimer, LoadCursorW, MsgWaitForMultipleObjects,
-    PeekMessageW, RegisterClassExW, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
-    TranslateMessage, UpdateLayeredWindowIndirect, GWL_EXSTYLE, HTCLIENT, HWND_TOPMOST, IDC_ARROW, IDC_HAND,
-    IDC_IBEAM, MA_ACTIVATE, MA_NOACTIVATE, MSG, PM_REMOVE, QS_ALLINPUT, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_SHOWWINDOW, ULW_ALPHA, UPDATELAYEREDWINDOWINFO, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE,
-    WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SYSCHAR, WM_SYSKEYDOWN,
-    WM_SYSKEYUP, WM_TIMER, WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
+    GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow, KillTimer,
+    PeekMessageW, RegisterClassExW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
+    SetWindowPos, TranslateMessage, UpdateLayeredWindowIndirect, GWL_EXSTYLE, HTCLIENT,
+    HWND_TOPMOST, MA_ACTIVATE, MA_NOACTIVATE, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_SHOWWINDOW, ULW_ALPHA, UPDATELAYEREDWINDOWINFO, WA_INACTIVE, WM_ACTIVATE,
+    WM_APP, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
+    WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+};
+
+use crate::native_slint::{
+    self, clipboard_text, high_word, low_word, set_clipboard_text, KeyTracker, Pointer, Surface,
+    WaitableTimer, FRAME, WHEEL_STEP,
 };
 
 /// `TrackMouseEvent`'s message (Win32_UI_Controls in windows-sys)
@@ -63,117 +60,6 @@ pub const WM_WAKE: u32 = WM_APP + 1;
 /// The cursor is checked against the card this often
 const HIT_TIMER: usize = 1;
 const HIT_POLL_MS: u32 = 30;
-/// Frames while something moves
-const FRAME: Duration = Duration::from_micros(16_667);
-/// One notch of the wheel scrolls this far (logical pixels), as Slint's
-/// own backends do
-const WHEEL_STEP: f32 = 60.0;
-
-/// The modifiers Slint is told about, and the key that holds each down
-const MODIFIERS: [(Key, VIRTUAL_KEY); 5] = [
-    (Key::Shift, VK_LSHIFT),
-    (Key::ShiftR, VK_RSHIFT),
-    (Key::Control, VK_LCONTROL),
-    (Key::ControlR, VK_RCONTROL),
-    (Key::Alt, VK_MENU),
-];
-
-/// The mouse cursor Slint asks for
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Pointer {
-    Arrow,
-    Hand,
-    Text,
-}
-
-/// A pixel as a layered window takes it: premultiplied BGRA.
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Bgra {
-    b: u8,
-    g: u8,
-    r: u8,
-    a: u8,
-}
-
-impl TargetPixel for Bgra {
-    fn blend(&mut self, color: PremultipliedRgbaColor) {
-        let keep = (255 - color.alpha) as u16;
-        let mix = |under: u8, over: u8| ((under as u16 * keep / 255) as u8).saturating_add(over);
-        self.r = mix(self.r, color.red);
-        self.g = mix(self.g, color.green);
-        self.b = mix(self.b, color.blue);
-        self.a = mix(self.a, color.alpha);
-    }
-
-    fn from_rgb(r: u8, g: u8, b: u8) -> Self {
-        Self { b, g, r, a: 255 }
-    }
-
-    /// Transparent: the window shows what is behind it
-    fn background() -> Self {
-        Self::default()
-    }
-}
-
-/// The window's bitmap, which the renderer draws into
-struct Surface {
-    dc: HDC,
-    bitmap: HBITMAP,
-    previous: HGDIOBJ,
-    bits: *mut Bgra,
-    width: u32,
-    height: u32,
-}
-
-impl Surface {
-    fn new(width: u32, height: u32) -> Option<Surface> {
-        unsafe {
-            let screen = GetDC(std::ptr::null_mut());
-            let dc = CreateCompatibleDC(screen);
-            ReleaseDC(std::ptr::null_mut(), screen);
-            if dc.is_null() {
-                return None;
-            }
-            let mut info: BITMAPINFO = std::mem::zeroed();
-            info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-            info.bmiHeader.biWidth = width as i32;
-            info.bmiHeader.biHeight = -(height as i32); // top-down rows
-            info.bmiHeader.biPlanes = 1;
-            info.bmiHeader.biBitCount = 32;
-            let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
-            let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
-            if bitmap.is_null() || bits.is_null() {
-                DeleteDC(dc);
-                return None;
-            }
-            let previous = SelectObject(dc, bitmap);
-            Some(Surface {
-                dc,
-                bitmap,
-                previous,
-                bits: bits as *mut Bgra,
-                width,
-                height,
-            })
-        }
-    }
-
-    fn pixels(&mut self) -> &mut [Bgra] {
-        // The DIB section holds width × height pixels for as long as it lives
-        unsafe { std::slice::from_raw_parts_mut(self.bits, (self.width * self.height) as usize) }
-    }
-}
-
-impl Drop for Surface {
-    fn drop(&mut self) {
-        unsafe {
-            SelectObject(self.dc, self.previous);
-            DeleteObject(self.bitmap);
-            DeleteDC(self.dc);
-        }
-    }
-}
 
 /// Where the card is, in logical pixels inside the window
 pub type HitArea = Box<dyn Fn() -> Option<(f32, f32, f32, f32)>>;
@@ -204,10 +90,7 @@ pub struct NativeWindow {
     keyboard: Cell<bool>,
     /// The window in front before this one took the keyboard: it gets it back
     previous: Cell<HWND>,
-    /// The modifiers Slint was told are down (bits of `MODIFIERS`)
-    held: Cell<u8>,
-    /// The first half of a character beyond the BMP, waiting for its pair
-    surrogate: Cell<u16>,
+    keys: KeyTracker,
     /// Activated or deactivated, for Slint to hear once the message loop
     /// has it: Windows sends `WM_ACTIVATE` while the window is being brought
     /// to the front, which may be in the middle of one of Slint's callbacks
@@ -276,8 +159,7 @@ impl NativeWindow {
             shown: Cell::new(false),
             keyboard: Cell::new(false),
             previous: Cell::new(std::ptr::null_mut()),
-            held: Cell::new(0),
-            surrogate: Cell::new(0),
+            keys: KeyTracker::new(),
             activation: Cell::new(None),
         })
     }
@@ -471,14 +353,7 @@ impl NativeWindow {
     }
 
     fn update_cursor(&self) {
-        let cursor = match self.pointer.get() {
-            Pointer::Arrow => IDC_ARROW,
-            Pointer::Hand => IDC_HAND,
-            Pointer::Text => IDC_IBEAM,
-        };
-        unsafe {
-            SetCursor(LoadCursorW(std::ptr::null_mut(), cursor));
-        }
+        self.pointer.get().apply();
     }
 
     // ── The keyboard (the text field) ────────────────────
@@ -538,7 +413,7 @@ impl NativeWindow {
     fn settle_activation(&self) {
         let Some(active) = self.activation.take() else { return };
         if !active {
-            self.release_modifiers(false);
+            self.keys.release_modifiers(&self.window, false);
         }
         self.window.dispatch_event(WindowEvent::WindowActiveChanged(active));
     }
@@ -548,115 +423,8 @@ impl NativeWindow {
     /// up elsewhere is let go first, or it would turn the text into a
     /// shortcut.
     pub fn type_text(&self, text: &str) {
-        self.release_modifiers(true);
-        let text = SharedString::from(text);
-        self.window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-        self.window.dispatch_event(WindowEvent::KeyReleased { text });
+        self.keys.type_text(&self.window, text);
     }
-
-    /// Tells Slint about a key going down or up, keeping track of the
-    /// modifiers it thinks are held.
-    fn key(&self, key: Key, down: bool, repeat: bool) {
-        if let Some(index) = MODIFIERS.iter().position(|(modifier, _)| *modifier == key) {
-            let bit = 1u8 << index;
-            let held = self.held.get();
-            if down == (held & bit != 0) {
-                return; // a repeat, or an up Slint never saw going down
-            }
-            self.held.set(held ^ bit);
-        }
-        let text = SharedString::from(key);
-        self.window.dispatch_event(match (down, repeat) {
-            (true, false) => WindowEvent::KeyPressed { text },
-            (true, true) => WindowEvent::KeyPressRepeated { text },
-            (false, _) => WindowEvent::KeyReleased { text },
-        });
-    }
-
-    /// Lets go of the modifiers Slint thinks are held: all of them, or only
-    /// those whose key is up by now (`stale`).
-    fn release_modifiers(&self, stale: bool) {
-        for (index, (key, vk)) in MODIFIERS.into_iter().enumerate() {
-            let down = unsafe { GetAsyncKeyState(vk as i32) } < 0;
-            if self.held.get() & (1 << index) != 0 && !(stale && down) {
-                self.key(key, false, false);
-            }
-        }
-    }
-
-    /// A key went down or up: those that type no text of their own, and
-    /// letters and digits with Ctrl (the shortcuts, whatever the layout).
-    fn on_key(&self, vk: VIRTUAL_KEY, lparam: LPARAM, down: bool) {
-        let repeat = down && lparam & (1 << 30) != 0;
-        if let Some(key) = named_key(vk, lparam) {
-            self.key(key, down, repeat);
-            return;
-        }
-        let ctrl = unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
-        let alt = unsafe { GetKeyState(VK_MENU as i32) } < 0;
-        let letter = (b'A' as u16..=b'Z' as u16).contains(&vk) || (b'0' as u16..=b'9' as u16).contains(&vk);
-        // With Alt too it is AltGr, which types a character
-        if ctrl && !alt && letter {
-            let text = SharedString::from((vk as u8 as char).to_ascii_lowercase().to_string());
-            self.window.dispatch_event(match (down, repeat) {
-                (true, false) => WindowEvent::KeyPressed { text },
-                (true, true) => WindowEvent::KeyPressRepeated { text },
-                (false, _) => WindowEvent::KeyReleased { text },
-            });
-        }
-    }
-
-    /// A character typed (`WM_CHAR`, UTF-16, maybe in two halves). Control
-    /// characters came as their keys already.
-    fn on_char(&self, unit: u16) {
-        let text = match unit {
-            0xD800..=0xDBFF => {
-                self.surrogate.set(unit);
-                return;
-            }
-            0xDC00..=0xDFFF => String::from_utf16(&[self.surrogate.replace(0), unit]).ok(),
-            _ => char::from_u32(unit as u32).map(String::from),
-        };
-        let Some(text) = text.filter(|text| !text.chars().any(char::is_control)) else {
-            return;
-        };
-        let text = SharedString::from(text);
-        self.window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-        self.window.dispatch_event(WindowEvent::KeyReleased { text });
-    }
-}
-
-/// The Slint key for a virtual key that types no text of its own
-fn named_key(vk: VIRTUAL_KEY, lparam: LPARAM) -> Option<Key> {
-    let extended = lparam & (1 << 24) != 0;
-    Some(match vk {
-        VK_BACK => Key::Backspace,
-        VK_TAB => Key::Tab,
-        VK_RETURN => Key::Return,
-        VK_ESCAPE => Key::Escape,
-        VK_DELETE => Key::Delete,
-        VK_INSERT => Key::Insert,
-        VK_HOME => Key::Home,
-        VK_END => Key::End,
-        VK_PRIOR => Key::PageUp,
-        VK_NEXT => Key::PageDown,
-        VK_LEFT => Key::LeftArrow,
-        VK_RIGHT => Key::RightArrow,
-        VK_UP => Key::UpArrow,
-        VK_DOWN => Key::DownArrow,
-        VK_SHIFT => {
-            let scan = ((lparam >> 16) & 0xff) as u32;
-            if unsafe { MapVirtualKeyW(scan, MAPVK_VSC_TO_VK_EX) } == VK_RSHIFT as u32 {
-                Key::ShiftR
-            } else {
-                Key::Shift
-            }
-        }
-        VK_CONTROL if extended => Key::ControlR,
-        VK_CONTROL => Key::Control,
-        VK_MENU => Key::Alt,
-        _ => return None,
-    })
 }
 
 /// Turns an extended window style on or off.
@@ -713,20 +481,12 @@ impl Platform for AskPlatform {
 
     /// Ctrl+C and Ctrl+X in the text field
     fn set_clipboard_text(&self, text: &str, clipboard: Clipboard) {
-        if clipboard != Clipboard::DefaultClipboard {
-            return;
-        }
-        if let Err(e) = arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(text)) {
-            log::warn!("Copying from the quick ask field failed: {}", e);
-        }
+        set_clipboard_text(text, clipboard);
     }
 
     /// Ctrl+V in the text field
     fn clipboard_text(&self, clipboard: Clipboard) -> Option<String> {
-        if clipboard != Clipboard::DefaultClipboard {
-            return None;
-        }
-        arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text()).ok()
+        clipboard_text(clipboard)
     }
 }
 
@@ -735,12 +495,8 @@ pub fn install() -> Result<(), String> {
     slint::platform::set_platform(Box::new(AskPlatform)).map_err(|e| format!("Slint's platform couldn't be set: {}", e))
 }
 
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
 unsafe fn create_window(x: i32, y: i32, width: i32, height: i32) -> Result<HWND, String> {
-    let class_name = wide("TyprQuickAsk");
+    let class_name = native_slint::wide("TyprQuickAsk");
     let instance = GetModuleHandleW(std::ptr::null());
     thread_local! {
         static REGISTERED: Cell<bool> = const { Cell::new(false) };
@@ -760,7 +516,7 @@ unsafe fn create_window(x: i32, y: i32, width: i32, height: i32) -> Result<HWND,
     let hwnd = CreateWindowExW(
         WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         class_name.as_ptr(),
-        wide("Typr").as_ptr(),
+        native_slint::wide("Typr").as_ptr(),
         WS_POPUP,
         x,
         y,
@@ -775,14 +531,6 @@ unsafe fn create_window(x: i32, y: i32, width: i32, height: i32) -> Result<HWND,
         return Err("The quick ask window couldn't be created".to_string());
     }
     Ok(hwnd)
-}
-
-fn low_word(value: isize) -> i32 {
-    (value & 0xffff) as i16 as i32
-}
-
-fn high_word(value: isize) -> i32 {
-    ((value >> 16) & 0xffff) as i16 as i32
 }
 
 unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -806,18 +554,18 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             DefWindowProcW(hwnd, message, wparam, lparam)
         }
         WM_KEYDOWN | WM_KEYUP => {
-            window.on_key(wparam as VIRTUAL_KEY, lparam, message == WM_KEYDOWN);
+            window.keys.on_key(&window.window, wparam as VIRTUAL_KEY, lparam, message == WM_KEYDOWN);
             0
         }
         // Alt+F4 closes the window (WM_CLOSE below); no other key with Alt
         // reaches the system, which would open a menu the window hasn't got
         WM_SYSKEYDOWN if wparam as VIRTUAL_KEY == VK_F4 => DefWindowProcW(hwnd, message, wparam, lparam),
         WM_SYSKEYDOWN | WM_SYSKEYUP => {
-            window.on_key(wparam as VIRTUAL_KEY, lparam, message == WM_SYSKEYDOWN);
+            window.keys.on_key(&window.window, wparam as VIRTUAL_KEY, lparam, message == WM_SYSKEYDOWN);
             0
         }
         WM_CHAR => {
-            window.on_char(wparam as u16);
+            window.keys.on_char(&window.window, wparam as u16);
             0
         }
         WM_SYSCHAR => 0,
@@ -894,14 +642,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
 pub fn run<C>(commands: Receiver<C>, mut handle: impl FnMut(C)) {
     // Frames are paced by a precise timer (Windows 10 1803+), else by the
     // message wait's own timeout
-    let timer: HANDLE = unsafe {
-        CreateWaitableTimerExW(
-            std::ptr::null(),
-            std::ptr::null(),
-            CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
-            TIMER_ALL_ACCESS,
-        )
-    };
+    let timer = WaitableTimer::new();
     let mut last_frame = Instant::now();
     loop {
         unsafe {
@@ -942,26 +683,6 @@ pub fn run<C>(commands: Receiver<C>, mut handle: impl FnMut(C)) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
-        wait_for(timer, wait);
-    }
-}
-
-/// Sleeps until a message or command arrives, or `wait` is over.
-fn wait_for(timer: HANDLE, wait: Option<Duration>) {
-    unsafe {
-        match wait {
-            Some(wait) if wait.is_zero() => {}
-            Some(wait) if !timer.is_null() => {
-                let due = -((wait.as_nanos() / 100).max(1) as i64);
-                SetWaitableTimer(timer, &due, 0, None, std::ptr::null(), 0);
-                MsgWaitForMultipleObjects(1, &timer, 0, INFINITE, QS_ALLINPUT);
-            }
-            Some(wait) => {
-                MsgWaitForMultipleObjects(0, std::ptr::null(), 0, wait.as_millis().max(1) as u32, QS_ALLINPUT);
-            }
-            None => {
-                MsgWaitForMultipleObjects(0, std::ptr::null(), 0, INFINITE, QS_ALLINPUT);
-            }
-        }
+        timer.wait_for(wait);
     }
 }
