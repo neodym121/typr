@@ -36,11 +36,11 @@ Typr - лёгкое приложение для голосового набор�
 
 ## Сборка
 
-GitHub Actions (`.github/workflows/build.yml`) собирает один zip с установщиком `.msi` и портативным `.exe` при пуше тега `v*` или при ручном запуске workflow:
+GitHub Actions (`.github/workflows/build.yml`) собирает релиз и прикрепляет к GitHub Release два файла при пуше тега `v*`: установщик `.msi` (`Typr_<version>_x64.msi`) и портативный `.exe` (`Typr_<version>_x64_portable.exe`). Ручной запуск workflow загружает те же два файла как артефакт сборки.
 
 ```bash
-git tag v3.8.1
-git push origin v3.8.1
+git tag v4.0.0
+git push origin v4.0.0
 ```
 
 Для локальной разработки нужен только [Rust](https://rustup.rs/):

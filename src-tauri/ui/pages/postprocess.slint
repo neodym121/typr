@@ -1,5 +1,5 @@
 // Post-processing page (#section-postprocess): enabled toggle, translation
-// toggle + 11-flag language grid, provider, ModelPicker, Base/Custom style +
+// toggle + 16-flag language grid, provider, ModelPicker, Base/Custom style +
 // textarea, NoThink tester, and append space switch.
 
 import { Card, PageHeader, PrefRow, Theme } from "../components/theme.slint";
@@ -46,7 +46,13 @@ component LangTile inherits TouchArea {
                         : (root.item.code == "ja" ? @image-url("../flags/1f1ef-1f1f5.svg")
                         : (root.item.code == "hi" ? @image-url("../flags/1f1ee-1f1f3.svg")
                         : (root.item.code == "he" ? @image-url("../flags/1f1ee-1f1f1.svg")
-                        : (root.item.code == "fa" ? @image-url("../flags/1f1ee-1f1f7.svg") : root.item.flag)))))))))));
+                        : (root.item.code == "fa" ? @image-url("../flags/1f1ee-1f1f7.svg")
+                        : (root.item.code == "ar" ? @image-url("../flags/1f1f8-1f1e6.svg")
+                        : (root.item.code == "pt" ? @image-url("../flags/1f1f5-1f1f9.svg")
+                        : (root.item.code == "ko" ? @image-url("../flags/1f1f0-1f1f7.svg")
+                        : (root.item.code == "tr" ? @image-url("../flags/1f1f9-1f1f7.svg")
+                        : (root.item.code == "it" ? @image-url("../flags/1f1ee-1f1f9.svg")
+                        : root.item.flag))))))))))))))));
                     width: 18px;
                     height: 18px;
                     image-fit: contain;
@@ -69,7 +75,7 @@ export component PostProcessPage inherits VerticalLayout {
     in-out property <bool> enabled: false;
     in-out property <bool> translate: false;
     in property <int> lang-cols: 4;
-    // 11 translation languages ordered consistently with translate::LANGUAGES
+    // 16 translation languages ordered consistently with TranslationLanguage
     in property <[TranslateLanguageItem]> translate-languages;
     in property <string> provider: "gemini";
     in property <string> provider-label: "Gemini";
@@ -143,7 +149,7 @@ export component PostProcessPage inherits VerticalLayout {
                 }
             }
 
-            // 11-flag translation language selector grid (rows of 3 or 4 tiles)
+            // 16-flag translation language selector grid (rows of 3 or 4 tiles)
             if root.translate: lang-grid := VerticalLayout {
                 padding-top: 2px;
                 padding-bottom: 14px;
@@ -192,6 +198,32 @@ export component PostProcessPage inherits VerticalLayout {
                     spacing: 6px;
                     for off in lang-grid.cols: Rectangle {
                         property <int> idx: 3 * lang-grid.cols + off;
+                        horizontal-stretch: 1;
+                        height: 34px;
+                        if idx < root.translate-languages.length: LangTile {
+                            width: 100%;
+                            item: root.translate-languages[idx];
+                            picked(c) => { root.translate-language-picked(c); }
+                        }
+                    }
+                }
+                if 4 * lang-grid.cols < root.translate-languages.length: HorizontalLayout {
+                    spacing: 6px;
+                    for off in lang-grid.cols: Rectangle {
+                        property <int> idx: 4 * lang-grid.cols + off;
+                        horizontal-stretch: 1;
+                        height: 34px;
+                        if idx < root.translate-languages.length: LangTile {
+                            width: 100%;
+                            item: root.translate-languages[idx];
+                            picked(c) => { root.translate-language-picked(c); }
+                        }
+                    }
+                }
+                if 5 * lang-grid.cols < root.translate-languages.length: HorizontalLayout {
+                    spacing: 6px;
+                    for off in lang-grid.cols: Rectangle {
+                        property <int> idx: 5 * lang-grid.cols + off;
                         horizontal-stretch: 1;
                         height: 34px;
                         if idx < root.translate-languages.length: LangTile {

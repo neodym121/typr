@@ -148,6 +148,11 @@ string_enum! {
         Hindi = "hi",
         Hebrew = "he",
         Persian = "fa",
+        Arabic = "ar",
+        Portuguese = "pt",
+        Korean = "ko",
+        Turkish = "tr",
+        Italian = "it",
     }
 }
 

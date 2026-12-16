@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="Typr"
+           Language="1033"
+           Codepage="1252"
+           Version="$(var.Version)"
+           Manufacturer="neodym121"
+           UpgradeCode="CDEE6420-F9F5-4F5C-B9CB-FF49229533A0">
+    <Package InstallerVersion="500"
+             Compressed="yes"
+             InstallScope="perMachine"
+             InstallPrivileges="elevated" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Typr is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="TyprIcon" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="TyprIcon" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/neodym121/typr" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/neodym121/typr" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="Typr" />
+      </Directory>
+      <Directory Id="CommonProgramsFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="Typr" />
+      </Directory>
+    </Directory>
+
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="TyprExeComponent" Guid="*" Win64="yes">
+        <File Id="TyprExe"
+              Name="typr.exe"
+              Source="$(var.SourceDir)\typr.exe"
+              KeyPath="yes" />
+        <Shortcut Id="StartMenuShortcut"
+                  Directory="ApplicationProgramsFolder"
+                  Name="Typr"
+                  Description="Typr - native dictation for Windows"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Target="[#TyprExe]"
+                  Icon="TyprIcon"
+                  Advertise="no" />
+        <RemoveFolder Id="RemoveApplicationProgramsFolder"
+                      Directory="ApplicationProgramsFolder"
+                      On="uninstall" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="MainFeature" Title="Typr" Level="1">
+      <ComponentRef Id="TyprExeComponent" />
+    </Feature>
+  </Product>
+</Wix>

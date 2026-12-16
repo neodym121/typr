@@ -1,9 +1,6 @@
 name: Build Typr (Windows)
-# Запуск называется просто "typr v3.3.1" (тег или ветка при ручном запуске)
 run-name: typr ${{ github.ref_name }}
 
-# Запускается вручную из вкладки Actions на GitHub,
-# либо автоматически при пуше тега вида v0.1.0
 on:
   workflow_dispatch:
   push:
@@ -24,37 +21,80 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Install Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - name: Install frontend deps
-        run: npm ci
-
-      # Только MSI: портативная версия — это сам typr.exe из сборки
-      - name: Build Tauri app
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          args: --bundles msi
-
-      # В корне артефакта: установщик .msi и портативный .exe
-      - name: Collect the installer and the portable exe
-        id: collect
+      - name: Read version
+        id: version
         shell: pwsh
         run: |
-          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          New-Item -ItemType Directory -Force out | Out-Null
-          Copy-Item src-tauri/target/release/bundle/msi/*.msi out/
-          Copy-Item src-tauri/target/release/typr.exe "out/Typr_${version}_x64_portable.exe"
-          Get-ChildItem out | Format-Table Name, Length
+          $toml = Get-Content src-tauri/Cargo.toml -Raw
+          if ($toml -notmatch '(?m)^version = "([^"]+)"') { throw "Version not found in src-tauri/Cargo.toml" }
+          $version = $Matches[1]
           "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Typr version: $version"
+
+      - name: Build release executable
+        shell: pwsh
+        run: |
+          cargo build --release --locked --manifest-path src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Locate WiX Toolset
+        id: wix
+        shell: pwsh
+        run: |
+          $wixBin = $null
+          $candidates = Get-ChildItem "${env:ProgramFiles(x86)}\WiX Toolset*" -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending
+          foreach ($dir in $candidates) {
+            if (Test-Path (Join-Path $dir.FullName "bin\candle.exe")) {
+              $wixBin = Join-Path $dir.FullName "bin"
+              break
+            }
+          }
+          if (-not $wixBin) {
+            Write-Host "WiX Toolset not found, installing..."
+            choco install wixtoolset --no-progress -y
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $dir = Get-ChildItem "${env:ProgramFiles(x86)}\WiX Toolset*" -Directory | Sort-Object Name -Descending | Select-Object -First 1
+            if (-not $dir) { throw "WiX Toolset installation failed" }
+            $wixBin = Join-Path $dir.FullName "bin"
+          }
+          "wixbin=$wixBin" >> $env:GITHUB_OUTPUT
+          Get-ChildItem $wixBin -Filter "candle.exe" | Select-Object FullName
+
+      - name: Build MSI installer and portable exe
+        shell: pwsh
+        env:
+          WIX_BIN: ${{ steps.wix.outputs.wixbin }}
+          APP_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          $source = Join-Path $env:GITHUB_WORKSPACE "src-tauri\target\release"
+          $icon = Join-Path $env:GITHUB_WORKSPACE "src-tauri\icons\icon.ico"
+          $wxs = Join-Path $env:GITHUB_WORKSPACE "src-tauri\wix\Typr.wxs"
+          & (Join-Path $env:WIX_BIN "candle.exe") -nologo -arch x64 "-dVersion=$env:APP_VERSION" "-dSourceDir=$source" "-dIconPath=$icon" -out "out\Typr.wixobj" $wxs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $env:WIX_BIN "light.exe") -nologo -out "out\Typr_$($env:APP_VERSION)_x64.msi" "out\Typr.wixobj"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item (Join-Path $source "typr.exe") "out\Typr_$($env:APP_VERSION)_x64_portable.exe"
+          Get-ChildItem out | Format-Table Name, Length
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: typr-${{ steps.collect.outputs.version }}
-          path: out/
+          name: typr-${{ steps.version.outputs.version }}
+          path: |
+            out/Typr_${{ steps.version.outputs.version }}_x64.msi
+            out/Typr_${{ steps.version.outputs.version }}_x64_portable.exe
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: ${{ github.ref_name }}
+          name: Typr ${{ steps.version.outputs.version }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            out/Typr_${{ steps.version.outputs.version }}_x64.msi
+            out/Typr_${{ steps.version.outputs.version }}_x64_portable.exe

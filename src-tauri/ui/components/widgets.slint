@@ -717,7 +717,7 @@ export component SidebarNavButton inherits TouchArea {
     in property <bool> active: false;
     in property <int> badge-count: 0;
 
-    height: 36px;
+    height: 32px;
     mouse-cursor: pointer;
 
     Rectangle {
@@ -778,66 +778,6 @@ export component SidebarNavButton inherits TouchArea {
     }
 }
 
-// One slow ripple pair (left and right arcs) for the active status pill.
-component StatusWave inherits Path {
-    in property <float> phase: 0.0;
-    in property <length> box-width: 196px;
-    in property <length> box-height: 34px;
-    // Distance from the centre of the pill where a wave is born, past the label.
-    in property <float> inner-start: 44.0;
-    in property <color> tint-mid: Theme.accent-light;
-    in property <color> tint-edge: Theme.accent;
-
-    property <float> p: root.phase;
-    property <float> cx: root.box-width / 2px;
-    property <float> cy: root.box-height / 2px;
-    property <float> y0: 1.0;
-    property <float> y1: max(2.0, root.box-height / 1px - 1.0);
-    property <float> travel: max(0.0, root.cx - 12.0 - root.inner-start);
-    property <float> d: root.inner-start + root.p * root.travel;
-    property <float> e: 6.0;
-    property <float> c: 4.0;
-
-    x: 0px;
-    y: 0px;
-    width: root.box-width;
-    height: root.box-height;
-    viewbox-width: max(1.0, root.cx * 2.0);
-    viewbox-height: max(1.0, root.cy * 2.0);
-    fill: transparent;
-    stroke: @linear-gradient(90deg, root.tint-edge 0%, root.tint-mid 50%, root.tint-edge 100%);
-    stroke-width: 1px;
-    stroke-line-cap: round;
-    opacity: min(1.0, root.p * 8.0) * min(1.0, (1.0 - root.p) * 3.5) * 0.95;
-
-    // left arc, curved like "(" across the full height of the pill
-    MoveTo {
-        x: root.cx - root.d + root.e;
-        y: root.y0;
-    }
-    CubicTo {
-        x: root.cx - root.d + root.e;
-        y: root.y1;
-        control-1-x: root.cx - root.d - root.c;
-        control-1-y: root.y0 + (root.y1 - root.y0) * 0.30;
-        control-2-x: root.cx - root.d - root.c;
-        control-2-y: root.y0 + (root.y1 - root.y0) * 0.70;
-    }
-    // right arc, curved like ")"
-    MoveTo {
-        x: root.cx + root.d - root.e;
-        y: root.y0;
-    }
-    CubicTo {
-        x: root.cx + root.d - root.e;
-        y: root.y1;
-        control-1-x: root.cx + root.d + root.c;
-        control-1-y: root.y0 + (root.y1 - root.y0) * 0.30;
-        control-2-x: root.cx + root.d + root.c;
-        control-2-y: root.y0 + (root.y1 - root.y0) * 0.70;
-    }
-}
-
 export component StatusPill inherits VerticalLayout {
     // "ready" | "recording" | "transcribing" | "error" | "notice" | "paused"
     in property <string> state: "ready";
@@ -849,7 +789,7 @@ export component StatusPill inherits VerticalLayout {
     spacing: 0px;
 
     Rectangle {
-        height: 34px;
+        height: 32px;
         border-radius: 8px;
         background: root.state == "error" ? Theme.accent-subtle : Theme.hover-fill;
         border-width: 1px;
@@ -857,7 +797,7 @@ export component StatusPill inherits VerticalLayout {
             ? Theme.accent-border
             : root.state == "notice" || root.state == "transcribing" ? Theme.border-strong : Theme.border;
 
-        // Soft fill: lighter in the middle, fading towards both edges.
+        // Soft glow: lighter in the middle, fading towards both edges.
         if root.active: Rectangle {
             x: 1px;
             y: 1px;
@@ -869,23 +809,7 @@ export component StatusPill inherits VerticalLayout {
                 : @linear-gradient(90deg, transparent 0%, Theme.hover-fill 22%, Theme.border 50%, Theme.hover-fill 78%, transparent 100%);
         }
 
-        if root.active: Rectangle {
-            x: 0px;
-            y: 0px;
-            width: parent.width;
-            height: parent.height;
-
-            for i in 2: StatusWave {
-                box-width: parent.width;
-                box-height: parent.height;
-                inner-start: (labelText.preferred-width / 2px) + 11.0;
-                phase: mod((animation-tick() / 1ms + i * 1500) / 3000, 1);
-                tint-mid: root.state == "recording" ? Theme.accent-light : Theme.text-secondary;
-                tint-edge: root.state == "recording" ? Theme.accent : Theme.text-muted;
-            }
-        }
-
-        labelText := Text {
+        Text {
             x: 10px;
             y: 0px;
             width: max(0px, parent.width - 20px);

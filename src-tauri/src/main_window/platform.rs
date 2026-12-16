@@ -16,7 +16,9 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Instant;
 
 use i_slint_core::cursor::{MouseCursorHandling, MouseCursorInner};
+use i_slint_core::input::{BackendMouseEvent, TouchPhase};
 use i_slint_core::items::BuiltInMouseCursor;
+use i_slint_core::lengths::logical_point_from_api;
 use i_slint_core::window::WindowAdapterInternal;
 use slint::platform::software_renderer::{RepaintBufferType, SoftwareRenderer};
 use slint::platform::{Clipboard, Platform, PointerEventButton, Renderer, WindowAdapter, WindowEvent};
@@ -894,11 +896,18 @@ unsafe extern "system" fn window_proc(
             } else {
                 (-notches * WHEEL_STEP, 0.0)
             };
-            window.window.dispatch_event(WindowEvent::PointerScrolled {
-                position: logical_pos(point.x, point.y, window.scale.get()),
-                delta_x,
-                delta_y,
-            });
+            // Use the internal wheel event with phase `Moved` so Slint's
+            // Flickable runs its smooth wheel animation; the public
+            // PointerScrolled event is treated as `Cancelled` (instant jump).
+            let position = logical_pos(point.x, point.y, window.scale.get());
+            window
+                .window
+                .dispatch_event(WindowEvent::internal(BackendMouseEvent::Wheel {
+                    position: logical_point_from_api(position),
+                    delta_x,
+                    delta_y,
+                    phase: TouchPhase::Moved,
+                }));
             0
         }
         WM_DROPFILES => {

@@ -21,7 +21,9 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use i_slint_core::cursor::{MouseCursorHandling, MouseCursorInner};
+use i_slint_core::input::{BackendMouseEvent, TouchPhase};
 use i_slint_core::items::BuiltInMouseCursor;
+use i_slint_core::lengths::logical_point_from_api;
 use i_slint_core::window::WindowAdapterInternal;
 use slint::platform::software_renderer::{RepaintBufferType, SoftwareRenderer};
 use slint::platform::{Clipboard, Platform, PointerEventButton, Renderer, WindowAdapter, WindowEvent};
@@ -615,11 +617,17 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             };
             ScreenToClient(hwnd, &mut point);
             let notches = high_word(wparam as isize) as f32 / 120.0;
-            window.window.dispatch_event(WindowEvent::PointerScrolled {
-                position: window.logical(point.x, point.y),
-                delta_x: 0.0,
-                delta_y: notches * WHEEL_STEP,
-            });
+            // Internal wheel event with phase `Moved` for Slint's smooth
+            // wheel scrolling (public PointerScrolled scrolls instantly).
+            let position = window.logical(point.x, point.y);
+            window
+                .window
+                .dispatch_event(WindowEvent::internal(BackendMouseEvent::Wheel {
+                    position: logical_point_from_api(position),
+                    delta_x: 0.0,
+                    delta_y: notches * WHEEL_STEP,
+                    phase: TouchPhase::Moved,
+                }));
             0
         }
         // No menu, and the side buttons never reach anything

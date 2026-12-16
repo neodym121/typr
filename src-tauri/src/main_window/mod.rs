@@ -308,7 +308,7 @@ mod tests {
             let win = platform::current().expect("current NativeMainWindow");
             win.open().expect("open NativeMainWindow offscreen");
 
-            w.set_app_version("3.8.2".into());
+            w.set_app_version("4.0.0".into());
             w.set_status_state("ready".into());
             w.set_status_label("Готов".into());
             w.set_update_badge_text("Доступна v3.9".into());
@@ -333,7 +333,7 @@ mod tests {
                 },
             ]))));
 
-            let langs: Vec<ui::TranslateLanguageItem> = ["en", "ru", "uk", "es", "fr", "de", "zh", "ja", "hi", "he", "fa"]
+            let langs: Vec<ui::TranslateLanguageItem> = ["en", "ru", "uk", "es", "fr", "de", "zh", "ja", "hi", "he", "fa", "ar", "pt", "ko", "tr", "it"]
                 .iter()
                 .map(|code| ui::TranslateLanguageItem {
                     code: (*code).into(),

@@ -213,6 +213,11 @@ const POST_LANGS: &[(&str, &str)] = &[
     ("hi", "1f1ee-1f1f3"),
     ("he", "1f1ee-1f1f1"),
     ("fa", "1f1ee-1f1f7"),
+    ("ar", "1f1f8-1f1e6"),
+    ("pt", "1f1f5-1f1f9"),
+    ("ko", "1f1f0-1f1f7"),
+    ("tr", "1f1f9-1f1f7"),
+    ("it", "1f1ee-1f1f9"),
 ];
 
 const NOTHINK_MODES: &[&str] = &["none", "low", "disabled"];

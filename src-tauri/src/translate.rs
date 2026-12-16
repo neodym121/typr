@@ -12,13 +12,13 @@
 //! detect any language guess poorly on a dictation's few words (whatlang
 //! reads plain Russian as Ukrainian), so the check is built for these
 //! languages:
-//! - Chinese, Japanese, Hindi, Hebrew and Persian by their writing system
-//!   (Persian by the letters Arabic and Urdu write differently);
+//! - Chinese, Japanese, Korean, Hindi, Hebrew, Persian and Arabic by their
+//!   writing system (Persian by the letters Arabic and Urdu write differently);
 //! - Russian and Ukrainian by the letters only one of them has, then by
 //!   common words found in only one of them;
-//! - English, Spanish, French and German by letters outside the language's
-//!   alphabet (they rule it out), then by common words found in only one of
-//!   them or their neighbours (Italian, Portuguese, Dutch, Polish).
+//! - English, Spanish, French, German, Italian, Portuguese and Turkish by
+//!   letters outside the language's alphabet (they rule it out), then by
+//!   common words found in only one of them or their neighbours (Dutch, Polish).
 
 use crate::settings::TranslationLanguage;
 
@@ -37,6 +37,11 @@ impl TranslationLanguage {
             TranslationLanguage::Hindi => "Hindi",
             TranslationLanguage::Hebrew => "Hebrew",
             TranslationLanguage::Persian => "Persian (Farsi)",
+            TranslationLanguage::Arabic => "Arabic",
+            TranslationLanguage::Portuguese => "Portuguese",
+            TranslationLanguage::Korean => "Korean",
+            TranslationLanguage::Turkish => "Turkish",
+            TranslationLanguage::Italian => "Italian",
         }
     }
 }
@@ -52,6 +57,7 @@ pub fn is_written_in(text: &str, language: TranslationLanguage) -> bool {
         TranslationLanguage::Japanese => {
             letters.kana > 0 && letters.share(letters.kana + letters.han) >= MAIN_SCRIPT
         }
+        TranslationLanguage::Korean => letters.share(letters.hangul) >= MAIN_SCRIPT,
         TranslationLanguage::Hindi => letters.share(letters.devanagari) >= MAIN_SCRIPT,
         TranslationLanguage::Hebrew => letters.share(letters.hebrew) >= MAIN_SCRIPT,
         TranslationLanguage::Persian => {
@@ -59,13 +65,21 @@ pub fn is_written_in(text: &str, language: TranslationLanguage) -> bool {
                 && text.chars().any(|c| PERSIAN_LETTERS.contains(c))
                 && !text.chars().any(|c| NOT_PERSIAN_LETTERS.contains(c))
         }
+        TranslationLanguage::Arabic => {
+            letters.share(letters.arabic) >= MAIN_SCRIPT
+                && text.chars().any(|c| ARABIC_LETTERS.contains(c))
+                && !text.chars().any(|c| PERSIAN_LETTERS.contains(c))
+        }
         TranslationLanguage::Russian | TranslationLanguage::Ukrainian => {
             letters.share(letters.cyrillic) >= MAIN_SCRIPT && words_say(text, language, CYRILLIC)
         }
         TranslationLanguage::English
         | TranslationLanguage::Spanish
         | TranslationLanguage::French
-        | TranslationLanguage::German => {
+        | TranslationLanguage::German
+        | TranslationLanguage::Italian
+        | TranslationLanguage::Portuguese
+        | TranslationLanguage::Turkish => {
             letters.share(letters.latin) >= MAIN_SCRIPT && words_say(text, language, LATIN)
         }
     }
@@ -82,6 +96,7 @@ struct Letters {
     cyrillic: usize,
     han: usize,
     kana: usize,
+    hangul: usize,
     devanagari: usize,
     hebrew: usize,
     arabic: usize,
@@ -96,6 +111,7 @@ impl Letters {
                 0x41..=0x5A | 0x61..=0x7A | 0xC0..=0x24F | 0x1E00..=0x1EFF => &mut letters.latin,
                 0x400..=0x52F => &mut letters.cyrillic,
                 0x3040..=0x30FF | 0x31F0..=0x31FF | 0xFF66..=0xFF9F => &mut letters.kana,
+                0x1100..=0x11FF | 0x3130..=0x318F | 0xAC00..=0xD7A3 => &mut letters.hangul,
                 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2FFFF => &mut letters.han,
                 0x900..=0x97F => &mut letters.devanagari,
                 0x590..=0x5FF | 0xFB1D..=0xFB4F => &mut letters.hebrew,
@@ -117,6 +133,9 @@ const PERSIAN_LETTERS: &str = "پچژگیک";
 /// ...and never these: Arabic's yeh, kaf, teh marbuta and alef maksura,
 /// Urdu's tteh, ddal, rreh, noon ghunna, yeh barree and do-chashmee heh
 const NOT_PERSIAN_LETTERS: &str = "يكةىٹڈڑںےھ";
+/// Arabic writes these (yeh, kaf, teh marbuta, alef maksura); Persian uses
+/// other forms and has letters of its own.
+const ARABIC_LETTERS: &str = "يكةى";
 
 /// How a language of a group shows itself in a text.
 struct Profile {
@@ -276,34 +295,56 @@ const LATIN: &[Profile] = &[
             "werden", "dass", "wenn", "im", "um", "ob", "mal", "gut", "jetzt", "hier", "doch", "komme",
         ],
     },
-    // Neighbours: Italian, Portuguese, Dutch and Polish words count against
-    // the four above
     Profile {
-        language: None,
-        alphabet: None,
+        language: Some(TranslationLanguage::Italian),
+        alphabet: Some("àèéìíîòóùú"),
         never: "",
-        own_letters: "ìò",
+        own_letters: "ìòù",
         own_ending: "",
         words: &[
             "gli", "di", "che", "è", "e", "per", "sono", "ho", "hai", "ciao", "grazie", "questo", "questa",
             "perché", "anche", "molto", "io", "lei", "noi", "voi", "loro", "ci", "della", "delle", "dei", "nel",
             "nella", "alla", "sei", "siamo", "fare", "oggi", "domani", "bene", "allora", "più", "già",
-            "quindi", "senza",
+            "quindi", "senza", "lavoro", "tardi", "cenate", "farò", "come", "dove", "quando", "cosa", "tutto",
+            "niente", "prego", "scusa", "buongiorno", "buonasera", "arrivederci", "voglio", "puoi", "devo",
+            "abbiamo", "avete", "hanno", "essere", "avere", "andare", "venire", "stasera", "adesso", "sempre",
+            "mai", "poi", "qui", "suo", "sua", "mio", "mia", "al", "me", "te", "si", "no", "non",
         ],
     },
     Profile {
-        language: None,
-        alphabet: None,
+        language: Some(TranslationLanguage::Portuguese),
+        alphabet: Some("áâãàçéêíóôõúü"),
         never: "",
-        own_letters: "ãõ",
+        own_letters: "ãõç",
         own_ending: "",
         words: &[
-            "uma", "dos", "das", "é", "e", "não", "em", "na", "com", "você", "vocês", "ele", "ela", "nós",
-            "mas", "muito", "também", "obrigado", "obrigada", "olá", "isso", "isto", "eu", "estou", "sou",
-            "são", "tem", "tenho", "vou", "hoje", "amanhã", "aqui", "então", "ainda", "já", "sim", "bom",
-            "pra", "meu", "minha", "seu", "sua",
+            "uma", "um", "uns", "umas", "dos", "das", "do", "da", "é", "e", "não", "em", "na", "no", "com",
+            "você", "vocês", "ele", "ela", "nós", "mas", "muito", "também", "obrigado", "obrigada", "olá",
+            "isso", "isto", "eu", "estou", "sou", "são", "tem", "tenho", "vou", "hoje", "amanhã", "aqui",
+            "então", "entao", "ainda", "já", "sim", "bom", "pra", "para", "meu", "minha", "seu", "sua", "que",
+            "como", "quando", "onde", "porque", "tudo", "bem", "mais", "só", "dia", "agora", "fazer", "vai",
+            "casa", "tarde", "trabalho", "chegar", "jantar", "jantem", "sem", "mim", "está", "estão", "gosto",
+            "quero", "pode", "vamos", "falar", "dizer",
         ],
     },
+    Profile {
+        language: Some(TranslationLanguage::Turkish),
+        alphabet: Some("âçğıöşü"),
+        never: "",
+        own_letters: "ğış",
+        own_ending: "",
+        words: &[
+            "ve", "bir", "bu", "şu", "için", "ile", "çok", "daha", "ama", "değil", "var", "yok", "ben", "sen",
+            "o", "biz", "siz", "onlar", "ne", "nasıl", "neden", "niçin", "nerede", "zaman", "bugün", "yarın",
+            "dün", "evet", "hayır", "merhaba", "teşekkür", "teşekkürler", "lütfen", "tamam", "şimdi", "sonra",
+            "önce", "kadar", "gibi", "olan", "oldu", "olur", "yapmak", "gitmek", "gelmek", "almak", "vermek",
+            "görmek", "bilmek", "istemek", "çalışmak", "iyi", "kötü", "büyük", "küçük", "yeni", "eski",
+            "türkçe", "ingilizce", "iş", "ev", "gün", "gece", "sabah", "akşam", "bana", "sana", "ona", "bunu",
+            "şunu", "misin", "mısın", "musun", "müsün", "de", "da", "ki", "mi", "mı", "mu", "mü", "her", "hiç",
+            "başka", "şey", "insan",
+        ],
+    },
+    // Neighbours: Dutch and Polish words count against the seven above
     Profile {
         language: None,
         alphabet: None,
@@ -341,7 +382,11 @@ mod tests {
     const SPANISH: &str = "¡Hola! Hoy voy a llegar tarde del trabajo, así que cenad sin mí.";
     const GERMAN: &str = "Hallo! Ich komme heute spät von der Arbeit, also esst ohne mich zu Abend.";
     const ITALIAN: &str = "Ciao! Oggi farò tardi al lavoro, quindi cenate senza di me.";
+    const PORTUGUESE: &str = "Eu vou chegar tarde do trabalho hoje, então jantem sem mim.";
+    const TURKISH: &str = "Merhaba! Bugün işten geç çıkacağım, bu yüzden akşam yemeğini bensiz yiyin.";
     const JAPANESE: &str = "こんにちは！今日は仕事で遅くなるので、先に夕食を食べてください。";
+    const KOREAN: &str = "안녕하세요! 오늘은 일이 있어서 늦게 갈게요.";
+    const ARABIC: &str = "مرحباً! كيف حالك؟ أنا بخير، شكراً جزيلاً.";
 
     #[test]
     fn test_a_text_in_the_target_language_is_recognized() {
@@ -364,6 +409,11 @@ mod tests {
             ("नमस्ते! आज मुझे काम से आने में देर होगी, इसलिए आप लोग मेरे बिना खाना खा लेना।", Hindi),
             ("שלום! היום אני אאחר בעבודה, אז תאכלו ארוחת ערב בלעדיי.", Hebrew),
             ("سلام! امروز دیر از سر کار برمی‌گردم، پس شام را بدون من بخورید.", Persian),
+            (ARABIC, Arabic),
+            (PORTUGUESE, Portuguese),
+            (KOREAN, Korean),
+            (TURKISH, Turkish),
+            (ITALIAN, Italian),
         ];
         for (text, language) in cases {
             assert!(is_written_in(text, language), "{:?} not recognized: {}", language, text);
@@ -381,7 +431,14 @@ mod tests {
             (ENGLISH, German),
             (ITALIAN, Spanish),
             (ITALIAN, French),
+            (PORTUGUESE, Spanish),
             ("Eu vou chegar tarde do trabalho hoje, então jantem sem mim.", Spanish),
+            (ARABIC, Persian),
+            ("سلام! امروز دیر از سر کار برمی‌گردم، پس شام را بدون من بخورید.", Arabic),
+            (TURKISH, German),
+            (PORTUGUESE, Italian),
+            (KOREAN, Japanese),
+            (JAPANESE, Korean),
             ("Ik kom vandaag laat thuis van het werk.", German),
             (SPANISH, English),
             (GERMAN, English),
