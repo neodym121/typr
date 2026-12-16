@@ -12,7 +12,7 @@
              InstallScope="perMachine"
              InstallPrivileges="elevated" />
 
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Typr is already installed." />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of Typr is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <Icon Id="TyprIcon" SourceFile="$(var.IconPath)" />
@@ -24,7 +24,7 @@
       <Directory Id="ProgramFiles64Folder">
         <Directory Id="INSTALLFOLDER" Name="Typr" />
       </Directory>
-      <Directory Id="CommonProgramsFolder">
+      <Directory Id="ProgramMenuFolder">
         <Directory Id="ApplicationProgramsFolder" Name="Typr" />
       </Directory>
     </Directory>
@@ -35,8 +35,12 @@
               Name="typr.exe"
               Source="$(var.SourceDir)\typr.exe"
               KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="ApplicationProgramsFolder">
+      <Component Id="StartMenuShortcutComponent" Guid="*">
         <Shortcut Id="StartMenuShortcut"
-                  Directory="ApplicationProgramsFolder"
                   Name="Typr"
                   Description="Typr - native dictation for Windows"
                   WorkingDirectory="INSTALLFOLDER"
@@ -46,11 +50,18 @@
         <RemoveFolder Id="RemoveApplicationProgramsFolder"
                       Directory="ApplicationProgramsFolder"
                       On="uninstall" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\neodym121\Typr"
+                       Name="StartMenuShortcut"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
       </Component>
     </DirectoryRef>
 
     <Feature Id="MainFeature" Title="Typr" Level="1">
       <ComponentRef Id="TyprExeComponent" />
+      <ComponentRef Id="StartMenuShortcutComponent" />
     </Feature>
   </Product>
 </Wix>
