@@ -264,10 +264,11 @@ async fn process(
     selection_generation: u64,
 ) -> Result<Outcome, String> {
     if captured.duration_secs < MIN_RECORDING_SECS {
-        return Err(format!(
-            "Recording is too short ({:.2} s), nothing to transcribe",
+        log::info!(
+            "Recording too short ({:.2} s), nothing to transcribe",
             captured.duration_secs
-        ));
+        );
+        return Err("Nothing to transcribe!".to_string());
     }
     if captured.peak <= 0.0 {
         return Err(

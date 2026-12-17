@@ -30,7 +30,7 @@ Typr is a lightweight desktop dictation app for Windows.
 
 ### App
 
-- **Tiny footprint:** up to 15 MB of RAM! The whole interface — the settings window, Quick Ask and the recording indicator — is drawn natively with [Slint](https://slint.dev/), without a WebView.
+- **Tiny footprint:** up to 15 MB of RAM! The whole interface is drawn natively with [Slint](https://slint.dev/), without a WebView.
 - **Developer mode:** a live log of everything the app does, for troubleshooting.
 - **English and Russian interface**, dark and minimal.
 
@@ -39,11 +39,11 @@ Typr is a lightweight desktop dictation app for Windows.
 GitHub Actions (`.github/workflows/build.yml`) builds the release and attaches two files to the GitHub Release when a `v*` tag is pushed: the `.msi` installer (`Typr_<version>_x64.msi`) and the portable `.exe` (`Typr_<version>_x64_portable.exe`). A manual workflow run uploads the same two files as a workflow artifact.
 
 ```bash
-git tag v4.0.0
-git push origin v4.0.0
+git tag v4.1.0
+git push origin v4.1.0
 ```
 
-Local development needs only [Rust](https://rustup.rs/):
+Local development needs only Rust:
 
 ```bash
 cd src-tauri

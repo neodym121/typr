@@ -103,16 +103,6 @@ string_enum! {
 }
 
 string_enum! {
-    /// Where the recording indicator appears while dictating.
-    IndicatorPosition (default TopRight) {
-        /// Top-right corner, slides down from behind the top edge
-        TopRight = "top-right",
-        /// Bottom centre just above the taskbar, slides up from behind it
-        BottomCenter = "bottom-center",
-    }
-}
-
-string_enum! {
     /// Service that runs a language model (post-processing, quick ask). A
     /// config with OpenRouter, which Mistral replaced ("openrouter"), reads
     /// as the default.
@@ -582,8 +572,6 @@ pub struct Settings {
     /// Ignore the hotkeys while a window covers a whole screen
     #[serde(rename = "ignoreFullscreen")]
     pub ignore_fullscreen: bool,
-    #[serde(rename = "indicatorPosition")]
-    pub indicator_position: IndicatorPosition,
     /// Interface language: "en", "ru", or empty to follow the system
     pub language: String,
     /// Runs what is dictated into Quick Ask and Select&Edit through the
@@ -634,7 +622,6 @@ impl Default for Settings {
             show_indicator: true,
             sounds: true,
             ignore_fullscreen: false,
-            indicator_position: IndicatorPosition::default(),
             language: String::new(),
             post_process_assistants: false,
             history_limit: 20,
@@ -716,7 +703,7 @@ impl Settings {
     /// only whether they are set.
     pub fn summary(&self) -> String {
         format!(
-            "engine={}, mode={}, hotkey={}, askHotkey={}, selectEditHotkey={}, appendSpace={}, mic='{}', recognitionLanguage={}, fallbackLocal={}, apiKeys={}, groqModel={}, polzaModel={}, polzaProvider={}, assemblyaiModel={}, localModel={}, localBackend={}, localUnload={}, showIndicator={}, sounds={}, ignoreFullscreen={}, indicatorPosition={}, language={}, assistantsPostProcess={}, historyLimit={}, postProcess={}, quickAsk={}, selectEdit={}, checkUpdates={}, developerMode={}",
+            "engine={}, mode={}, hotkey={}, askHotkey={}, selectEditHotkey={}, appendSpace={}, mic='{}', recognitionLanguage={}, fallbackLocal={}, apiKeys={}, groqModel={}, polzaModel={}, polzaProvider={}, assemblyaiModel={}, localModel={}, localBackend={}, localUnload={}, showIndicator={}, sounds={}, ignoreFullscreen={}, language={}, assistantsPostProcess={}, historyLimit={}, postProcess={}, quickAsk={}, selectEdit={}, checkUpdates={}, developerMode={}",
             self.engine,
             self.recording_mode,
             self.hotkey,
@@ -737,7 +724,6 @@ impl Settings {
             self.show_indicator,
             self.sounds,
             self.ignore_fullscreen,
-            self.indicator_position,
             if self.language.is_empty() { "system" } else { self.language.as_str() },
             self.post_process_assistants,
             self.history_limit(),
@@ -844,7 +830,6 @@ impl Settings {
         changed("showIndicator", &old.show_indicator, &self.show_indicator);
         changed("sounds", &old.sounds, &self.sounds);
         changed("ignoreFullscreen", &old.ignore_fullscreen, &self.ignore_fullscreen);
-        changed("indicatorPosition", &old.indicator_position, &self.indicator_position);
         changed("checkUpdates", &old.check_updates, &self.check_updates);
         changed("setupDone", &old.setup_done, &self.setup_done);
         changed("developerMode", &old.developer_mode, &self.developer_mode);
@@ -984,7 +969,6 @@ mod tests {
         assert!(settings.show_indicator);
         assert!(settings.sounds);
         assert!(!settings.ignore_fullscreen);
-        assert_eq!(settings.indicator_position, IndicatorPosition::TopRight);
         assert!(settings.check_updates);
         assert!(!settings.setup_done);
         assert!(!settings.developer_mode);
@@ -1005,7 +989,6 @@ mod tests {
         assert!(settings.show_indicator);
         assert!(settings.sounds);
         assert!(!settings.ignore_fullscreen);
-        assert_eq!(settings.indicator_position, IndicatorPosition::TopRight);
         assert!(settings.fallback_local);
         assert!(settings.check_updates);
         assert!(!settings.developer_mode);
@@ -1039,9 +1022,6 @@ mod tests {
             assert_eq!(Preset::from(id.to_string()), Preset::Base);
         }
         assert_eq!(RecordingMode::from("toggle".to_string()), RecordingMode::Toggle);
-        for &position in IndicatorPosition::ALL {
-            assert_eq!(IndicatorPosition::parse(position.id()), Some(position));
-        }
         for &language in TranslationLanguage::ALL {
             assert_eq!(TranslationLanguage::parse(language.id()), Some(language));
         }
@@ -1052,17 +1032,16 @@ mod tests {
         assert_eq!(NoThinkMode::from("whatever".to_string()), NoThinkMode::None);
 
         let settings: Settings = serde_json::from_str(
-            r#"{"engine":"nonsense","indicatorPosition":"bottom-center","postProcess":{"provider":"mistral"}}"#,
+            r#"{"engine":"nonsense","indicatorPosition":"top-right","postProcess":{"provider":"mistral"}}"#,
         )
         .unwrap();
         assert_eq!(settings.engine, Engine::Groq);
-        assert_eq!(settings.indicator_position, IndicatorPosition::BottomCenter);
         assert_eq!(settings.post_process.provider, PostProvider::Mistral);
 
         let json = serde_json::to_string(&Settings::default()).unwrap();
         assert!(json.contains(r#""engine":"groq""#));
         assert!(json.contains(r#""recordingMode":"push-to-talk""#));
-        assert!(json.contains(r#""indicatorPosition":"top-right""#));
+        assert!(!json.contains("indicatorPosition"));
         assert!(json.contains(r#""translate":false,"translateTo":"en""#));
     }
 
@@ -1114,16 +1093,6 @@ mod tests {
         assert!(changes.contains("postProcess.translate: 'false' → 'true'"));
         assert!(changes.contains("postProcess.translateTo: 'en' → 'es'"));
         assert!(settings.summary().contains("translate to es"));
-    }
-
-    #[test]
-    fn test_indicator_position_change_is_logged() {
-        let old = Settings::default();
-        let mut new = Settings::default();
-        new.indicator_position = IndicatorPosition::BottomCenter;
-        let changes = new.describe_changes(&old).join("; ");
-        assert!(changes.contains("indicatorPosition: 'top-right' → 'bottom-center'"));
-        assert!(new.summary().contains("indicatorPosition=bottom-center"));
     }
 
     #[test]

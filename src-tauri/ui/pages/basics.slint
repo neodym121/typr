@@ -1,16 +1,14 @@
 // Basics page (#section-general): microphone, recording indicator, sounds,
 // Quick Ask chat persistence, fullscreen blocking, and update check.
 
-import { Card, PageHeader, PrefRow, Theme, WidePrefRow } from "../components/theme.slint";
+import { Card, PageHeader, PrefRow, Theme } from "../components/theme.slint";
 import { Strings } from "../components/i18n.slint";
-import { AppButton, DropdownBox, SegmentedControl, ToggleSwitch } from "../components/widgets.slint";
+import { AppButton, DropdownBox, ToggleSwitch } from "../components/widgets.slint";
 
 export component BasicsPage inherits VerticalLayout {
     in property <string> mic-label: "System default";
     in property <bool> mic-dropdown-open: false;
     in-out property <bool> show-indicator: true;
-    // 0 = top-right, 1 = bottom-center
-    in property <int> indicator-position: 0;
     in-out property <bool> sounds: true;
     in-out property <bool> save-chat: false;
     in-out property <bool> ignore-fullscreen: false;
@@ -23,7 +21,6 @@ export component BasicsPage inherits VerticalLayout {
 
     callback open-mic-dropdown(length, length, length, length);
     callback indicator-toggled(bool);
-    callback indicator-position-changed(int);
     callback sounds-toggled(bool);
     callback save-chat-toggled(bool);
     callback fullscreen-toggled(bool);
@@ -53,18 +50,6 @@ export component BasicsPage inherits VerticalLayout {
             ToggleSwitch {
                 checked <=> root.show-indicator;
                 toggled(v) => { root.indicator-toggled(v); }
-            }
-        }
-
-        if root.show-indicator: WidePrefRow {
-            name: Strings.general-indicator-position;
-            hint: Strings.general-indicator-position-hint;
-            SegmentedControl {
-                count: 2;
-                active: root.indicator-position;
-                label0: Strings.general-indicator-top-right;
-                label1: Strings.general-indicator-bottom-center;
-                selected(i) => { root.indicator-position-changed(i); }
             }
         }
 

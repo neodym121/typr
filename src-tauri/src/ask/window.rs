@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use crate::app::AppHandle;
 
 use crate::overlay::{Placement, ScreenRect};
-use crate::settings::{IndicatorPosition, RecordingMode, Settings};
+use crate::settings::{RecordingMode, Settings};
 
 /// Card width in logical pixels
 pub const CARD_WIDTH: f64 = 440.0;
@@ -53,36 +53,20 @@ pub struct Geometry {
 impl Geometry {
     /// `work_area` is the primary screen without the taskbar, in physical
     /// pixels, as the indicator is placed (overlay.rs).
-    pub fn new(position: IndicatorPosition, work_area: ScreenRect, scale: f64) -> Self {
+    pub fn new(work_area: ScreenRect, scale: f64) -> Self {
         let s = if scale > 0.0 { scale } else { 1.0 };
-        let (dot_x, dot_y) = Placement::new(position, work_area, s).dot_center();
+        let (dot_x, dot_y) = Placement::new(work_area, s).dot_center();
         let screen_height = work_area.height as f64 / s;
         let max_height = MAX_CARD_HEIGHT.min(screen_height * MAX_SCREEN_SHARE).max(160.0);
 
         // Window edges in physical pixels; the window touches the screen edge
         // the indicator slides in from, and the card grows away from it
-        let (left, top, right, bottom) = match position {
-            IndicatorPosition::TopRight => {
-                let card_right = dot_x + ORB_INSET * s;
-                let card_top = dot_y - ORB_INSET * s;
-                (
-                    card_right - (CARD_WIDTH + CARD_MARGIN) * s,
-                    work_area.y as f64,
-                    (work_area.x + work_area.width) as f64,
-                    card_top + (max_height + CARD_MARGIN) * s,
-                )
-            }
-            IndicatorPosition::BottomCenter => {
-                let card_bottom = dot_y + ORB_INSET * s;
-                let half = (CARD_WIDTH / 2.0 + CARD_MARGIN) * s;
-                (
-                    dot_x - half,
-                    card_bottom - (max_height + CARD_MARGIN) * s,
-                    dot_x + half,
-                    (work_area.y + work_area.height) as f64,
-                )
-            }
-        };
+        let card_bottom = dot_y + ORB_INSET * s;
+        let half = (CARD_WIDTH / 2.0 + CARD_MARGIN) * s;
+        let left = dot_x - half;
+        let top = card_bottom - (max_height + CARD_MARGIN) * s;
+        let right = dot_x + half;
+        let bottom = (work_area.y + work_area.height) as f64;
         let x = left.round() as i32;
         let y = top.round() as i32;
         Self {
@@ -102,8 +86,6 @@ impl Geometry {
 #[derive(Debug, Clone)]
 pub struct Layout {
     pub geometry: Geometry,
-    /// The indicator is at the bottom of the screen: the card grows upwards
-    pub bottom: bool,
     /// "en" or "ru"
     pub language: &'static str,
     /// Opened empty by the quick ask hotkey: the dot slides in from behind
@@ -250,21 +232,18 @@ pub fn open(app: &AppHandle, settings: &Settings, empty: bool) -> Result<(), Str
     })?;
 
     let (work_area, scale) = screen();
-    let position = settings.indicator_position;
-    let geometry = Geometry::new(position, work_area, scale);
+    let geometry = Geometry::new(work_area, scale);
     log::info!(
-        "Quick ask window{} at ({}, {}), {}×{} px ({})",
+        "Quick ask window{} at ({}, {}), {}×{} px",
         if empty { ", empty," } else { "" },
         geometry.x,
         geometry.y,
         geometry.width,
-        geometry.height,
-        position
+        geometry.height
     );
     SHOWN.store(false, Ordering::SeqCst);
     native::send(Command::Open(Layout {
         geometry,
-        bottom: position == IndicatorPosition::BottomCenter,
         language: crate::i18n::resolve(&settings.language),
         empty,
         hotkey: settings.hotkey.clone(),
@@ -321,24 +300,14 @@ mod tests {
     };
 
     #[test]
-    fn test_top_right_window_touches_the_top_and_right_edges() {
-        let g = Geometry::new(IndicatorPosition::TopRight, AREA, 1.25);
-        assert_eq!(g.y, 0);
-        assert_eq!(g.x + g.width as i32, 1920);
-        let (dot_x, dot_y) = Placement::new(IndicatorPosition::TopRight, AREA, 1.25).dot_center();
-        // The window finds the indicator's dot where it is on screen
-        assert!((g.x as f64 + g.orb_x * g.scale - dot_x).abs() < 1.0);
-        assert!((g.y as f64 + g.orb_y * g.scale - dot_y).abs() < 1.0);
-        // Room for the whole card left of the dot and below it
-        assert!(g.orb_x + ORB_INSET >= CARD_WIDTH);
-        assert!(g.height as f64 / g.scale >= g.orb_y - ORB_INSET + g.max_height);
-    }
-
-    #[test]
     fn test_bottom_window_rests_on_the_taskbar_centred_on_the_dot() {
-        let g = Geometry::new(IndicatorPosition::BottomCenter, AREA, 1.25);
+        let g = Geometry::new(AREA, 1.25);
         assert_eq!(g.y + g.height as i32, 1032);
         assert!((g.orb_x - g.width as f64 / g.scale / 2.0).abs() < 1.0);
+        // The window finds the indicator's dot where it is on screen
+        let (dot_x, dot_y) = Placement::new(AREA, 1.25).dot_center();
+        assert!((g.x as f64 + g.orb_x * g.scale - dot_x).abs() < 1.0);
+        assert!((g.y as f64 + g.orb_y * g.scale - dot_y).abs() < 1.0);
         // The tallest card still has its margin above it
         assert!(g.orb_y + ORB_INSET - g.max_height >= CARD_MARGIN - 1.0);
     }
@@ -351,7 +320,7 @@ mod tests {
             width: 1366,
             height: 728,
         };
-        let g = Geometry::new(IndicatorPosition::TopRight, small, 1.0);
+        let g = Geometry::new(small, 1.0);
         assert!(g.max_height <= 728.0 * MAX_SCREEN_SHARE);
         assert!(g.y as f64 + g.height as f64 <= 728.0);
     }

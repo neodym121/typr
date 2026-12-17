@@ -479,11 +479,11 @@ export component SettingsModal inherits Rectangle {
                                 }
 
                                 log-list := VerticalLayout {
-                                    padding-top: 10px;
-                                    padding-bottom: 10px;
-                                    padding-left: 12px;
-                                    padding-right: 12px;
-                                    spacing: 1px;
+                                    padding-top: 6px;
+                                    padding-bottom: 6px;
+                                    padding-left: 4px;
+                                    padding-right: 4px;
+                                    spacing: 0px;
 
                                     if root.log-items.length == 0: VerticalLayout {
                                         padding-top: 64px;
@@ -499,11 +499,11 @@ export component SettingsModal inherits Rectangle {
                                     }
 
                                     for item in root.log-items: HorizontalLayout {
-                                        padding-top: 3px;
-                                        padding-bottom: 3px;
-                                        padding-left: 6px;
-                                        padding-right: 6px;
-                                        spacing: 8px;
+                                        padding-top: 1px;
+                                        padding-bottom: 1px;
+                                        padding-left: 2px;
+                                        padding-right: 2px;
+                                        spacing: 5px;
 
                                         Text {
                                             width: 82px;
@@ -514,7 +514,7 @@ export component SettingsModal inherits Rectangle {
                                         }
 
                                         Text {
-                                            width: 22px;
+                                            width: 20px;
                                             text: item.level-short;
                                             font-family: "JetBrains Mono";
                                             font-size: 10px;

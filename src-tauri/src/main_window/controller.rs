@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use slint::{Image, Model, ModelRc, VecModel};
 
-use crate::app::{AppEvent, AppHandle, EventSubscription};
+use crate::app::{AppEvent, AppHandle, EventSubscription, UpdateDownload};
 use crate::app_ops::{self, UploadError};
 use crate::audio;
 use crate::history;
@@ -87,6 +87,14 @@ enum UpdateCheck {
     Checking,
     Latest,
     Error(String),
+}
+
+fn update_percent(downloaded: u64, total: Option<u64>) -> Option<u64> {
+    let total = total?;
+    if total == 0 {
+        return None;
+    }
+    Some((downloaded.saturating_mul(100) / total).min(100))
 }
 
 #[derive(Clone, Debug)]
@@ -623,6 +631,7 @@ pub struct Controller {
     setup_autostart: bool,
     update: Option<UpdateInfo>,
     update_check: UpdateCheck,
+    update_download: Option<UpdateDownload>,
     status: StatusView,
     status_reset_gen: u64,
     hotkey_enabled: bool,
@@ -699,6 +708,7 @@ impl Controller {
             setup_autostart: true,
             update: None,
             update_check: UpdateCheck::Idle,
+            update_download: None,
             status: StatusView::Ready,
             status_reset_gen: 0,
             hotkey_enabled: true,
@@ -775,6 +785,7 @@ impl Controller {
         self.autostart = app_ops::autostart_enabled();
         self.setup_autostart = self.autostart;
         self.update = self.app.update_info();
+        self.update_download = self.app.update_download();
         self.dev_mode = self.settings.developer_mode;
         self.microphones = app_ops::audio_devices();
         self.microphones_loaded = true;
@@ -959,10 +970,6 @@ impl Controller {
         self.render_mic_label();
         let s = &self.settings;
         self.ui.set_basics_show_indicator(s.show_indicator);
-        self.ui.set_basics_indicator_position(match s.indicator_position {
-            crate::settings::IndicatorPosition::TopRight => 0,
-            crate::settings::IndicatorPosition::BottomCenter => 1,
-        });
         self.ui.set_basics_sounds(s.sounds);
         self.ui.set_basics_save_chat(s.quick_ask.save_chat);
         self.ui.set_basics_ignore_fullscreen(s.ignore_fullscreen);
@@ -2006,11 +2013,7 @@ impl Controller {
                 t(&self.lang, "status.transcribing"),
                 String::new(),
             ),
-            StatusView::Error(error) => (
-                "error",
-                t(&self.lang, "status.error"),
-                error.clone(),
-            ),
+            StatusView::Error(error) => ("error", error.clone(), String::new()),
             StatusView::Paused => (
                 "paused",
                 t(&self.lang, "status.hotkeyOff"),
@@ -2055,23 +2058,62 @@ impl Controller {
     }
 
     fn render_update(&mut self) {
-        let update_badge = self
-            .update
-            .as_ref()
-            .map(|u| tf(&self.lang, "sidebar.update", &[("version", &u.version)]))
-            .unwrap_or_default();
+        let update_badge = if let Some(update) = &self.update {
+            match &self.update_download {
+                Some(UpdateDownload::Downloading { downloaded, total }) => {
+                    match update_percent(*downloaded, *total) {
+                        Some(percent) => tf(
+                            &self.lang,
+                            "sidebar.updateDownloading",
+                            &[("percent", &percent.to_string())],
+                        ),
+                        None => t(&self.lang, "sidebar.updateDownloadingNoPercent"),
+                    }
+                }
+                Some(UpdateDownload::Installing) => t(&self.lang, "sidebar.updateInstalling"),
+                _ => tf(&self.lang, "sidebar.update", &[("version", &update.version)]),
+            }
+        } else {
+            String::new()
+        };
         self.ui.set_update_badge_text(update_badge.into());
         let (hint, accent, action, checking) = if let Some(update) = &self.update {
-            (
-                tf(
-                    &self.lang,
-                    "general.updatesAvailable",
-                    &[("version", &update.version)],
+            let action = t(&self.lang, "general.updatesOpen");
+            match &self.update_download {
+                Some(UpdateDownload::Downloading { downloaded, total }) => {
+                    let text = match update_percent(*downloaded, *total) {
+                        Some(percent) => tf(
+                            &self.lang,
+                            "general.updatesDownloadingPercent",
+                            &[("percent", &percent.to_string())],
+                        ),
+                        None => t(&self.lang, "general.updatesDownloading"),
+                    };
+                    (text, true, action, true)
+                }
+                Some(UpdateDownload::Installing) => (
+                    t(&self.lang, "general.updatesInstalling"),
+                    true,
+                    action,
+                    true,
                 ),
-                true,
-                t(&self.lang, "general.updatesOpen"),
-                false,
-            )
+                Some(UpdateDownload::Failed(error)) => (
+                    tf(&self.lang, "general.updatesFailed", &[("error", error)]),
+                    true,
+                    action,
+                    false,
+                ),
+                None => (
+                    tf(
+                        &self.lang,
+                        "general.updatesAvailable",
+                        &[("version", &update.version)],
+                    ),
+                    true,
+                    action,
+                    false,
+                ),
+            }
         } else {
             match &self.update_check {
                 UpdateCheck::Checking => (
@@ -2110,11 +2152,7 @@ impl Controller {
     }
 
     fn open_update(&self) {
-        if let Some(update) = &self.update {
-            if let Err(e) = crate::links::open(&update.url) {
-                log::error!("Failed to open the release page: {}", e);
-            }
-        }
+        app_ops::start_update_install(&self.app);
     }
 
     fn check_updates_now(&mut self) {
@@ -2135,6 +2173,7 @@ impl Controller {
         match result {
             Ok(update) => {
                 self.update = update;
+                self.update_download = self.app.update_download();
                 self.update_check = if self.update.is_some() {
                     UpdateCheck::Idle
                 } else {
@@ -3627,6 +3666,11 @@ impl Controller {
             }
             AppEvent::UpdateAvailable(update) => {
                 self.update = update;
+                self.update_download = self.app.update_download();
+                self.render_update();
+            }
+            AppEvent::UpdateDownload(state) => {
+                self.update_download = state;
                 self.render_update();
             }
             AppEvent::HistoryChanged(entries) => {
@@ -3737,17 +3781,6 @@ impl Controller {
     fn on_basics_indicator_toggled(&mut self, value: bool) {
         self.settings.show_indicator = value;
         self.ui.set_basics_show_indicator(value);
-        self.save_quietly();
-    }
-
-    fn on_basics_indicator_position_changed(&mut self, index: i32) {
-        let position = if index == 1 {
-            crate::settings::IndicatorPosition::BottomCenter
-        } else {
-            crate::settings::IndicatorPosition::TopRight
-        };
-        self.settings.indicator_position = position;
-        self.ui.set_basics_indicator_position(index);
         self.save_quietly();
     }
 
@@ -4108,9 +4141,6 @@ pub fn bind_callbacks(ui: &ui::MainWindow) {
     // Basics
     ui.on_basics_indicator_toggled(move |value| {
         super::post(move |ctrl| ctrl.on_basics_indicator_toggled(value));
-    });
-    ui.on_basics_indicator_position_changed(move |index| {
-        super::post(move |ctrl| ctrl.on_basics_indicator_position_changed(index));
     });
     ui.on_basics_sounds_toggled(move |value| {
         super::post(move |ctrl| ctrl.on_basics_sounds_toggled(value));

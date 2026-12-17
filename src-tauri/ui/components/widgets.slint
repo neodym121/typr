@@ -789,7 +789,9 @@ export component StatusPill inherits VerticalLayout {
     spacing: 0px;
 
     Rectangle {
-        height: 32px;
+        height: root.state == "error"
+            ? max(32px, status-text.preferred-height + 12px)
+            : 32px;
         border-radius: 8px;
         background: root.state == "error" ? Theme.accent-subtle : Theme.hover-fill;
         border-width: 1px;
@@ -809,16 +811,18 @@ export component StatusPill inherits VerticalLayout {
                 : @linear-gradient(90deg, transparent 0%, Theme.hover-fill 22%, Theme.border 50%, Theme.hover-fill 78%, transparent 100%);
         }
 
-        Text {
+        status-text := Text {
             x: 10px;
-            y: 0px;
+            y: root.state == "error" ? (parent.height - self.height) / 2 : 0px;
             width: max(0px, parent.width - 20px);
-            height: parent.height;
+            height: root.state == "error" ? self.preferred-height : parent.height;
             text: root.label;
             font-size: 13px;
             font-weight: 500;
             horizontal-alignment: center;
             vertical-alignment: center;
+            wrap: root.state == "error" ? word-wrap : no-wrap;
+            max-lines: root.state == "error" ? 4 : 1;
             color: root.state == "error" ? Theme.accent-light
                 : root.state == "paused" ? Theme.text-muted
                 : root.state == "ready" ? Theme.text-muted
@@ -827,7 +831,7 @@ export component StatusPill inherits VerticalLayout {
         }
     }
 
-    if root.detail != "": HorizontalLayout {
+    if root.detail != "": VerticalLayout {
         padding-top: 6px;
         padding-left: 2px;
         padding-right: 2px;

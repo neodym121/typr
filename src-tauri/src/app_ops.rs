@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use crate::app::{self, AppEvent, AppHandle, LastDictation};
+use crate::app::{self, AppEvent, AppHandle, LastDictation, UpdateDownload};
 use crate::keyboard::{self, HotkeyKeys};
 use crate::local::LocalStatus;
 use crate::logger::{self, LogEntry};
@@ -47,13 +47,7 @@ pub fn start_tray(app: &AppHandle) -> Result<(), String> {
             let enabled = !tray_app.is_hotkey_enabled();
             set_hotkey_enabled(&tray_app, enabled);
         }
-        tray::TrayAction::OpenUpdate => {
-            if let Some(update) = tray_app.update_info() {
-                if let Err(e) = links::open(&update.url) {
-                    log::error!("{}", e);
-                }
-            }
-        }
+        tray::TrayAction::OpenUpdate => start_update_install(&tray_app),
         tray::TrayAction::Exit => {
             log::info!("Tray Exit clicked, terminating application");
             shutdown_tray();
@@ -175,8 +169,6 @@ pub fn apply_settings(app: &AppHandle, settings: Settings) -> Result<(), String>
     let save_chat_changed = settings.quick_ask.save_chat != old.quick_ask.save_chat;
     let save_chat = settings.quick_ask.save_chat;
     let indicator_changed = settings.show_indicator != old.show_indicator;
-    let new_position = (settings.indicator_position != old.indicator_position)
-        .then_some(settings.indicator_position);
     let tray_changed = settings.language != old.language || settings.engine != old.engine;
     let updates_turned_on = settings.check_updates && !old.check_updates;
     // History drops what is over the new limit
@@ -188,9 +180,6 @@ pub fn apply_settings(app: &AppHandle, settings: Settings) -> Result<(), String>
     app.set_settings(settings);
     if indicator_changed {
         sync_overlay(app);
-    }
-    if let Some(position) = new_position {
-        overlay::set_position(position);
     }
     if tray_changed {
         refresh_tray(app);
@@ -261,12 +250,91 @@ pub async fn run_update_check(app: &AppHandle) -> Result<Option<UpdateInfo>, Str
     match &result {
         Ok(update) => {
             app.set_update_info(update.clone());
+            if update.is_none() && !app.is_update_busy() {
+                app.set_update_download(None);
+            }
             app.emit(AppEvent::UpdateAvailable(update.clone()));
             refresh_tray(app);
         }
         Err(e) => log::warn!("{}", e),
     }
     result
+}
+
+/// Downloads the newer release's installer, then closes Typr so the installer
+/// can replace it and start the new version. Without an installer asset (an
+/// older release), falls back to opening the release page in the browser.
+pub fn start_update_install(app: &AppHandle) {
+    let Some(update) = app.update_info() else {
+        return;
+    };
+    if update.installer_url.is_none() {
+        if let Err(e) = links::open(&update.url) {
+            log::error!("Failed to open the release page: {}", e);
+        }
+        return;
+    }
+    if !app.try_start_update() {
+        return;
+    }
+    log::info!("Downloading Typr {} update", update.version);
+    app.set_update_download(Some(UpdateDownload::Downloading {
+        downloaded: 0,
+        total: update.installer_size,
+    }));
+    app.emit(AppEvent::UpdateDownload(app.update_download()));
+    let task_app = app.clone();
+    app::spawn(async move {
+        let mut last_emit = std::time::Instant::now();
+        let mut last_percent = u64::MAX;
+        let progress_app = task_app.clone();
+        let result = updates::download_installer(&update, move |downloaded, total| {
+            let percent = total
+                .filter(|total| *total > 0)
+                .map(|total| (downloaded.saturating_mul(100) / total).min(100))
+                .unwrap_or(0);
+            let finished = total.is_some_and(|total| downloaded >= total);
+            let now = std::time::Instant::now();
+            if percent != last_percent
+                || finished
+                || now.duration_since(last_emit) >= Duration::from_millis(150)
+            {
+                last_percent = percent;
+                last_emit = now;
+                let state = UpdateDownload::Downloading { downloaded, total };
+                progress_app.set_update_download(Some(state.clone()));
+                progress_app.emit(AppEvent::UpdateDownload(Some(state)));
+            }
+        })
+        .await;
+        match result {
+            Ok(path) => {
+                let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                log::info!("Typr {} update downloaded ({} bytes)", update.version, size);
+                task_app.set_update_download(Some(UpdateDownload::Installing));
+                task_app.emit(AppEvent::UpdateDownload(task_app.update_download()));
+                match updates::launch_installer(&path) {
+                    Ok(()) => {
+                        log::info!("Update installer started, closing Typr for the update");
+                        shutdown_tray();
+                        std::process::exit(0);
+                    }
+                    Err(e) => {
+                        log::error!("Failed to start the update installer: {}", e);
+                        task_app.set_update_download(Some(UpdateDownload::Failed(e)));
+                        task_app.finish_update();
+                        task_app.emit(AppEvent::UpdateDownload(task_app.update_download()));
+                    }
+                }
+            }
+            Err(e) => {
+                log::warn!("Update download failed: {}", e);
+                task_app.set_update_download(Some(UpdateDownload::Failed(e)));
+                task_app.finish_update();
+                task_app.emit(AppEvent::UpdateDownload(task_app.update_download()));
+            }
+        }
+    });
 }
 
 pub fn start_update_checks(app: &AppHandle) {

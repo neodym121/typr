@@ -253,7 +253,6 @@ impl View {
         let (ui_font, mono) = fonts();
         ui.set_ui_font(ui_font.into());
         ui.global::<Theme>().set_mono(mono.into());
-        ui.set_bottom(layout.bottom);
         ui.set_empty(layout.empty);
         ui.set_save_chat(layout.save_chat);
         ui.set_orb_x(g.orb_x as f32);

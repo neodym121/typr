@@ -34,10 +34,6 @@ pub fn apply(ui: &super::ui::MainWindow, lang: &str) {
     s.set_general_microphone_hint(t(lang, "general.microphoneHint").into());
     s.set_general_indicator(t(lang, "general.indicator").into());
     s.set_general_indicator_hint(t(lang, "general.indicatorHint").into());
-    s.set_general_indicator_position(t(lang, "general.indicatorPosition").into());
-    s.set_general_indicator_position_hint(t(lang, "general.indicatorPositionHint").into());
-    s.set_general_indicator_top_right(t(lang, "general.indicatorTopRight").into());
-    s.set_general_indicator_bottom_center(t(lang, "general.indicatorBottomCenter").into());
     s.set_general_sounds(t(lang, "general.sounds").into());
     s.set_general_sounds_hint(t(lang, "general.soundsHint").into());
     s.set_general_save_chat(t(lang, "general.saveChat").into());

@@ -13,6 +13,14 @@ use crate::recorder::{FallbackNotice, Recorder, RecordingState};
 use crate::settings::{Engine, Settings};
 use crate::updates::UpdateInfo;
 
+/// Progress of an update being downloaded and installed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum UpdateDownload {
+    Downloading { downloaded: u64, total: Option<u64> },
+    Installing,
+    Failed(String),
+}
+
 /// Events emitted by the backend for the main window, tray, and listeners.
 #[derive(Debug, Clone)]
 pub enum AppEvent {
@@ -22,6 +30,7 @@ pub enum AppEvent {
     HotkeyEnabled(bool),
     EngineChanged(Engine),
     UpdateAvailable(Option<UpdateInfo>),
+    UpdateDownload(Option<UpdateDownload>),
     HistoryChanged(Vec<history::Entry>),
     LocalDownload(DownloadProgress),
     LocalChanged,
@@ -50,6 +59,8 @@ struct AppInner {
     hotkeys_paused: AtomicBool,
     last_dictation: Mutex<Option<LastDictation>>,
     update: Mutex<Option<UpdateInfo>>,
+    update_download: Mutex<Option<UpdateDownload>>,
+    update_busy: AtomicBool,
     listeners: Mutex<Vec<(u64, Listener)>>,
     next_listener: AtomicU64,
 }
@@ -104,6 +115,8 @@ impl AppHandle {
                 hotkeys_paused: AtomicBool::new(false),
                 last_dictation: Mutex::new(None),
                 update: Mutex::new(None),
+                update_download: Mutex::new(None),
+                update_busy: AtomicBool::new(false),
                 listeners: Mutex::new(Vec::new()),
                 next_listener: AtomicU64::new(1),
             }),
@@ -195,6 +208,34 @@ impl AppHandle {
             .update
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = update;
+    }
+
+    pub fn update_download(&self) -> Option<UpdateDownload> {
+        self.inner
+            .update_download
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    pub fn set_update_download(&self, state: Option<UpdateDownload>) {
+        *self
+            .inner
+            .update_download
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = state;
+    }
+
+    pub fn try_start_update(&self) -> bool {
+        !self.inner.update_busy.swap(true, Ordering::SeqCst)
+    }
+
+    pub fn is_update_busy(&self) -> bool {
+        self.inner.update_busy.load(Ordering::SeqCst)
+    }
+
+    pub fn finish_update(&self) {
+        self.inner.update_busy.store(false, Ordering::SeqCst);
     }
 
     pub fn emit(&self, event: AppEvent) {

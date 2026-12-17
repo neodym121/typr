@@ -1,15 +1,14 @@
-//! Recording indicator on the primary screen: in the top-right corner, or at
-//! the bottom centre just above the taskbar (`indicatorPosition`).
+//! Recording indicator on the primary screen: at the bottom centre just above
+//! the taskbar.
 //!
-//! It waits out of sight behind the top edge of the screen (or behind the
-//! taskbar) and slides in only while Typr records, transcribes and pastes (or
-//! briefly after a failed dictation), then slides back out.
+//! It waits out of sight behind the taskbar and slides in only while Typr
+//! records, transcribes and pastes (or briefly after a failed dictation), then
+//! slides back out.
 //!
 //! On Windows it is a native click-through layered window drawn in Rust, so
 //! Typr needs no WebView (and no browser process) while it sits in the tray.
 //! Other platforms have no native indicator; the window logic above is Windows-only.
 
-use crate::settings::IndicatorPosition;
 use std::f32::consts::{FRAC_PI_4, PI, TAU};
 
 /// What the indicator shows.
@@ -33,24 +32,21 @@ pub struct ScreenRect {
 /// (the screen without the taskbar).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Placement {
-    pub position: IndicatorPosition,
-    /// Window rectangle in physical pixels. It touches the edge the indicator
-    /// slides in from: the top of the work area, or its bottom (the taskbar).
+    /// Window rectangle in physical pixels. It touches the bottom of the work
+    /// area (the taskbar) and is centred horizontally.
     pub x: i32,
     pub y: i32,
     pub width: i32,
     pub height: i32,
     pub scale: f64,
-    /// Top-left corner of the window in logical pixels (used by the WebView overlay)
+    /// Top-left corner of the window in logical pixels
     pub logical_x: f64,
     pub logical_y: f64,
 }
 
 /// Square around the disc in logical pixels, with room for its halo
 const INDICATOR_SIZE: f64 = 50.0;
-/// Top right: from the right edge of the screen to the left side of the square
-const OFFSET_FROM_RIGHT: f64 = 60.0;
-/// Gap between the edge the indicator slides in from and the indicator in place
+/// Gap between the bottom edge the indicator slides in from and the indicator in place
 const OFFSET_FROM_EDGE: f64 = 10.0;
 /// Work area assumed when the screen can't be read
 const FALLBACK_AREA: ScreenRect = ScreenRect {
@@ -62,22 +58,13 @@ const FALLBACK_AREA: ScreenRect = ScreenRect {
 
 impl Placement {
     /// `work_area` is the primary screen without the taskbar, in physical pixels.
-    pub fn new(position: IndicatorPosition, work_area: ScreenRect, scale: f64) -> Self {
+    pub fn new(work_area: ScreenRect, scale: f64) -> Self {
         let scale = if scale > 0.0 { scale } else { 1.0 };
         let width = (INDICATOR_SIZE * scale).round().max(1.0) as i32;
         let height = ((OFFSET_FROM_EDGE + INDICATOR_SIZE) * scale).round().max(1.0) as i32;
-        let (x, y) = match position {
-            IndicatorPosition::TopRight => (
-                work_area.x + work_area.width - (OFFSET_FROM_RIGHT * scale).round() as i32,
-                work_area.y,
-            ),
-            IndicatorPosition::BottomCenter => (
-                work_area.x + (work_area.width - width) / 2,
-                work_area.y + work_area.height - height,
-            ),
-        };
+        let x = work_area.x + (work_area.width - width) / 2;
+        let y = work_area.y + work_area.height - height;
         Self {
-            position,
             x,
             y,
             width,
@@ -88,25 +75,19 @@ impl Placement {
         }
     }
 
-    pub fn fallback(position: IndicatorPosition) -> Self {
-        Self::new(position, FALLBACK_AREA, 1.0)
+    pub fn fallback() -> Self {
+        Self::new(FALLBACK_AREA, 1.0)
     }
 
     /// Vertical centre of the disc inside the window in physical pixels:
-    /// `shown` 0 is fully hidden beyond the window's edge (above it at the
-    /// top, below it at the bottom), 1 is in place.
+    /// `shown` 0 is fully hidden below the window, 1 is in place.
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     fn center_y(&self, shown: f32) -> f32 {
         let s = self.scale as f32;
         let half = (INDICATOR_SIZE / 2.0) as f32 * s;
         let inset = (OFFSET_FROM_EDGE + INDICATOR_SIZE / 2.0) as f32 * s;
-        let (hidden, in_place) = match self.position {
-            IndicatorPosition::TopRight => (-half, inset),
-            IndicatorPosition::BottomCenter => {
-                let bottom = self.height as f32;
-                (bottom + half, bottom - inset)
-            }
-        };
+        let bottom = self.height as f32;
+        let (hidden, in_place) = (bottom + half, bottom - inset);
         hidden + (in_place - hidden) * shown
     }
 
@@ -116,27 +97,14 @@ impl Placement {
         let s = self.scale;
         let half = INDICATOR_SIZE / 2.0 * s;
         let inset = (OFFSET_FROM_EDGE + INDICATOR_SIZE / 2.0) * s;
-        let y = match self.position {
-            IndicatorPosition::TopRight => self.y as f64 + inset,
-            IndicatorPosition::BottomCenter => (self.y + self.height) as f64 - inset,
-        };
+        let y = (self.y + self.height) as f64 - inset;
         (self.x as f64 + half, y)
     }
 }
 
-pub fn create(position: IndicatorPosition) {
+pub fn create() {
     #[cfg(target_os = "windows")]
-    native::create(position);
-    #[cfg(not(target_os = "windows"))]
-    let _ = position;
-}
-
-/// Moves the indicator to the top-right corner or the bottom centre.
-pub fn set_position(position: IndicatorPosition) {
-    #[cfg(target_os = "windows")]
-    native::set_position(position);
-    #[cfg(not(target_os = "windows"))]
-    let _ = position;
+    native::create();
 }
 
 pub fn set_indicator(indicator: Indicator) {
@@ -346,10 +314,9 @@ fn to_byte(value: f32) -> u8 {
 
 #[cfg(target_os = "windows")]
 mod native {
-    use super::{render, Indicator, IndicatorPosition, Look, Placement, ScreenRect};
+    use super::{render, Indicator, Look, Placement, ScreenRect};
     use std::cell::Cell;
     use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, AtomicU8, Ordering};
-    use std::sync::Mutex;
     use std::time::{Instant, SystemTime, UNIX_EPOCH};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
@@ -389,7 +356,6 @@ mod native {
     static ENABLED: AtomicBool = AtomicBool::new(true);
     static SUPPRESSED: AtomicBool = AtomicBool::new(false);
     static ERROR_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
-    static POSITION: Mutex<IndicatorPosition> = Mutex::new(IndicatorPosition::TopRight);
 
     thread_local! {
         // Worked out again each time the indicator appears
@@ -403,19 +369,13 @@ mod native {
         static ON_SCREEN: Cell<bool> = Cell::new(false);
     }
 
-    pub fn create(position: IndicatorPosition) {
-        *POSITION.lock().unwrap() = position;
+    pub fn create() {
         let spawned = std::thread::Builder::new()
             .name("typr-overlay".to_string())
             .spawn(|| unsafe { run() });
         if let Err(e) = spawned {
             log::error!("Failed to start the overlay thread: {}", e);
         }
-    }
-
-    pub fn set_position(position: IndicatorPosition) {
-        *POSITION.lock().unwrap() = position;
-        request_refresh();
     }
 
     pub fn set_indicator(indicator: Indicator) {
@@ -500,26 +460,25 @@ mod native {
 
     /// Places the indicator on the screen as it is now: the resolution, the
     /// scale and the taskbar may have changed since Typr started.
-    unsafe fn place(position: IndicatorPosition) -> Placement {
+    unsafe fn place() -> Placement {
         let placement = match primary_work_area() {
-            Some((area, scale)) => Placement::new(position, area, scale),
-            None => Placement::fallback(position),
+            Some((area, scale)) => Placement::new(area, scale),
+            None => Placement::fallback(),
         };
         if PLACEMENT.with(|cell| cell.replace(Some(placement))) != Some(placement) {
             log::info!(
-                "Recording indicator placed at ({}, {}), {}×{} px ({})",
+                "Recording indicator placed at ({}, {}), {}×{} px (bottom-center)",
                 placement.x,
                 placement.y,
                 placement.width,
-                placement.height,
-                position
+                placement.height
             );
         }
         placement
     }
 
     unsafe fn run() {
-        let placement = place(*POSITION.lock().unwrap());
+        let placement = place();
 
         let class_name: Vec<u16> = "TyprOverlay"
             .encode_utf16()
@@ -650,12 +609,10 @@ mod native {
             SetTimer(hwnd, ERROR_TIMER, remaining as u32, None);
         }
 
-        // Placed anew whenever it starts to appear, and right away when the
-        // position changes while it is on screen
+        // Placed anew whenever it starts to appear
         let on_screen = ON_SCREEN.with(|on_screen| on_screen.get());
-        let position = *POSITION.lock().unwrap();
-        if !on_screen || PLACEMENT.with(|cell| cell.get()).map(|p| p.position) != Some(position) {
-            place(position);
+        if !on_screen {
+            place();
         }
 
         draw(hwnd, ease(shown));
@@ -793,28 +750,25 @@ mod tests {
             width: 2560,
             height: 1392,
         };
-        for &position in IndicatorPosition::ALL {
-            for scale in [1.0, 1.25, 1.5, 2.0] {
-                let placement = Placement::new(position, area, scale);
-                for look in [Look::Idle, Look::Recording, Look::Transcribing, Look::Error] {
-                    // Recording's halo is widest at 0.7 s
-                    for t in [0.0, 0.35, 0.7] {
-                        let frame = render(
-                            look,
-                            t,
-                            placement.width as usize,
-                            placement.height as usize,
-                            placement.center_y(0.0),
-                            scale as f32,
-                        );
-                        assert!(
-                            frame.chunks(4).all(|pixel| pixel[3] == 0),
-                            "{} at scale {} shows {:?} while hidden",
-                            position,
-                            scale,
-                            look
-                        );
-                    }
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let placement = Placement::new(area, scale);
+            for look in [Look::Idle, Look::Recording, Look::Transcribing, Look::Error] {
+                // Recording's halo is widest at 0.7 s
+                for t in [0.0, 0.35, 0.7] {
+                    let frame = render(
+                        look,
+                        t,
+                        placement.width as usize,
+                        placement.height as usize,
+                        placement.center_y(0.0),
+                        scale as f32,
+                    );
+                    assert!(
+                        frame.chunks(4).all(|pixel| pixel[3] == 0),
+                        "scale {} shows {:?} while hidden",
+                        scale,
+                        look
+                    );
                 }
             }
         }
@@ -822,18 +776,16 @@ mod tests {
 
     #[test]
     fn test_render_indicator_in_place_is_not_cut_off() {
-        for &position in IndicatorPosition::ALL {
-            let placement = Placement::fallback(position);
-            let (width, height) = (placement.width as usize, placement.height as usize);
-            let frame = render(Look::Error, 0.0, width, height, placement.center_y(1.0), 1.0);
-            // Nothing touches the window's edges
-            for x in 0..width {
-                assert_eq!(frame[x * 4 + 3], 0, "{} is cut at the top", position);
-                assert_eq!(frame[((height - 1) * width + x) * 4 + 3], 0, "{} is cut at the bottom", position);
-            }
-            let center = (placement.center_y(1.0) as usize * width + width / 2) * 4;
-            assert!(frame[center + 3] > 200);
+        let placement = Placement::fallback();
+        let (width, height) = (placement.width as usize, placement.height as usize);
+        let frame = render(Look::Error, 0.0, width, height, placement.center_y(1.0), 1.0);
+        // Nothing touches the window's edges
+        for x in 0..width {
+            assert_eq!(frame[x * 4 + 3], 0, "cut at the top");
+            assert_eq!(frame[((height - 1) * width + x) * 4 + 3], 0, "cut at the bottom");
         }
+        let center = (placement.center_y(1.0) as usize * width + width / 2) * 4;
+        assert!(frame[center + 3] > 200);
     }
 
     #[test]
@@ -857,20 +809,8 @@ mod tests {
     };
 
     #[test]
-    fn test_placement_top_right() {
-        let placement = Placement::new(IndicatorPosition::TopRight, WORK_AREA_4K, 2.0);
-        assert_eq!(placement.width, 100);
-        assert_eq!(placement.height, 120);
-        assert_eq!(placement.x, 3840 - 120);
-        assert_eq!(placement.y, 0);
-        assert_eq!(placement.center_y(1.0), 70.0);
-        assert_eq!(placement.center_y(0.0), -50.0);
-        assert_eq!((placement.logical_x, placement.logical_y), (1860.0, 0.0));
-    }
-
-    #[test]
     fn test_placement_bottom_center_rests_on_the_taskbar() {
-        let placement = Placement::new(IndicatorPosition::BottomCenter, WORK_AREA_4K, 2.0);
+        let placement = Placement::new(WORK_AREA_4K, 2.0);
         assert_eq!(placement.width, 100);
         assert_eq!(placement.height, 120);
         assert_eq!(placement.x, (3840 - 100) / 2);
@@ -882,29 +822,24 @@ mod tests {
 
     #[test]
     fn test_dot_center_is_where_the_disc_is_drawn() {
-        for &position in IndicatorPosition::ALL {
-            let placement = Placement::new(position, WORK_AREA_4K, 2.0);
-            let (x, y) = placement.dot_center();
-            assert_eq!(x, placement.x as f64 + placement.width as f64 / 2.0);
-            assert_eq!(y, placement.y as f64 + placement.center_y(1.0) as f64);
-        }
-        let top = Placement::new(IndicatorPosition::TopRight, WORK_AREA_4K, 2.0);
-        assert_eq!(top.dot_center(), (3840.0 - 70.0, 70.0));
+        let placement = Placement::new(WORK_AREA_4K, 2.0);
+        let (x, y) = placement.dot_center();
+        assert_eq!(x, placement.x as f64 + placement.width as f64 / 2.0);
+        assert_eq!(y, placement.y as f64 + placement.center_y(1.0) as f64);
+        assert_eq!((x, y), (1920.0, 1994.0));
     }
 
     #[test]
     fn test_placement_follows_the_work_area() {
-        // A taskbar at the top (Windows 10): the top-right indicator slides
-        // out from under it, the bottom one rests on the screen's bottom edge
+        // A taskbar at the top (Windows 10): the indicator rests on the
+        // screen's bottom edge
         let area = ScreenRect {
             x: 0,
             y: 40,
             width: 1920,
             height: 1040,
         };
-        let top = Placement::new(IndicatorPosition::TopRight, area, 1.0);
-        assert_eq!((top.x, top.y), (1860, 40));
-        let bottom = Placement::new(IndicatorPosition::BottomCenter, area, 1.0);
-        assert_eq!((bottom.x, bottom.y), (935, 1020));
+        let placement = Placement::new(area, 1.0);
+        assert_eq!((placement.x, placement.y), (935, 1020));
     }
 }

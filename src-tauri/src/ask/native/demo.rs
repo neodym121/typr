@@ -1,7 +1,7 @@
 //! Trying and measuring the native quick ask window without the rest of
 //! Typr (no Tauri, no microphone, no model):
 //!
-//! * `typr --ask-demo [empty] [bottom] [ru] [long|code|type] [save]` plays sample
+//! * `typr --ask-demo [empty] [ru] [long|code|type] [save]` plays sample
 //!   questions and answers in it, as the old page's browser demo did
 //!   (`empty`: opened by the quick ask hotkey; `save`: the new-chat plus;
 //!   `long`: a first answer taller
@@ -20,13 +20,12 @@ use std::time::{Duration, Instant};
 use super::{send, start};
 use crate::ask::window::{Command, Event, Geometry, Layout, Recording, Stats};
 use crate::overlay::ScreenRect;
-use crate::settings::IndicatorPosition;
 
 pub const DEMO_ARG: &str = "--ask-demo";
 pub const BENCH_ARG: &str = "--ask-bench";
 pub const CHILD_ARG: &str = "--ask-child";
 
-fn layout(empty: bool, bottom: bool, language: &'static str, save_chat: bool) -> Layout {
+fn layout(empty: bool, language: &'static str, save_chat: bool) -> Layout {
     let (area, scale) = crate::overlay::primary_screen().unwrap_or((
         ScreenRect {
             x: 0,
@@ -36,14 +35,8 @@ fn layout(empty: bool, bottom: bool, language: &'static str, save_chat: bool) ->
         },
         1.0,
     ));
-    let position = if bottom {
-        IndicatorPosition::BottomCenter
-    } else {
-        IndicatorPosition::TopRight
-    };
     Layout {
-        geometry: Geometry::new(position, area, scale),
-        bottom,
+        geometry: Geometry::new(area, scale),
         language,
         empty,
         hotkey: "Ctrl+Shift+Space".to_string(),
@@ -111,13 +104,13 @@ const THIRD_RU: &str = "По данным [Exa](https://exa.ai), последн�
 const LET_CONST_EN: &str = "`const` can't be **reassigned**, `let` can. Both live only inside their block `{}`.\n\n- **`let`** is for values that change: counters, flags, intermediate results.\n- **`const`** is for everything else: it shows the value won't be swapped.\n- **`var`** is best avoided: it is seen in the whole function and hoisted to its top.\n\nAn object in a `const` can still change: only giving the variable another value is forbidden.\n\n```js\nconst user = { name: \"Anna\" };\nuser.name = \"Maria\"; // fine\nuser = {}; // error\n```";
 const LET_CONST_RU: &str = "`const` нельзя **переназначить**, а `let` можно. Оба видны только внутри блока `{}`.\n\n- **`let`** — для значений, которые меняются: счётчики, флаги, промежуточные результаты.\n- **`const`** — для всего остального: сразу видно, что значение не подменят.\n- **`var`** лучше не использовать: он виден во всей функции и поднимается наверх.\n\nОбъект в `const` при этом менять можно: запрещено только присвоить переменной другое значение.\n\n```js\nconst user = { name: \"Анна\" };\nuser.name = \"Мария\"; // можно\nuser = {}; // ошибка\n```";
 
-/// `typr --ask-demo [empty] [bottom] [ru] [long|code|type] [save]`
+/// `typr --ask-demo [empty] [ru] [long|code|type] [save]`
 pub fn run_demo(args: &[String]) {
     let has = |flag: &str| args.iter().any(|a| a == flag);
     let ru = has("ru");
     let empty = has("empty");
     let events = start_window();
-    send(Command::Open(layout(empty, has("bottom"), if ru { "ru" } else { "en" }, has("save"))));
+    send(Command::Open(layout(empty, if ru { "ru" } else { "en" }, has("save"))));
     sleep(300);
     send(Command::Reveal);
     wait_shown(&events);
@@ -454,7 +447,7 @@ pub fn run_bench() {
     // Cold: the thread, Slint and the fonts start with the first window
     let sent = Instant::now();
     let events = start_window();
-    send(Command::Open(layout(false, false, "en", false)));
+    send(Command::Open(layout(false, "en", false)));
     send(Command::Reveal);
     let cold = wait_shown(&events) - sent;
 
@@ -514,7 +507,7 @@ pub fn run_bench() {
     let mut warm = Vec::new();
     for _ in 0..10 {
         let sent = Instant::now();
-        send(Command::Open(layout(false, false, "en", false)));
+        send(Command::Open(layout(false, "en", false)));
         send(Command::Reveal);
         warm.push((wait_shown(&events) - sent).as_secs_f64() * 1000.0);
         sleep(250);
@@ -576,7 +569,7 @@ pub fn run_bench() {
 /// memory the process holds once it unfolded, and exits.
 pub fn run_child() {
     let events = start_window();
-    send(Command::Open(layout(false, false, "en", false)));
+    send(Command::Open(layout(false, "en", false)));
     send(Command::Reveal);
     wait_shown(&events);
     println!("shown");

@@ -559,7 +559,6 @@ export component AskWindow inherits Window {
 
     // Layout, from the Rust side: the indicator's centre in the window
     in property <string> ui-font: "Segoe UI";
-    in property <bool> bottom;
     // Opened empty by the quick ask hotkey: the dot slides in, unfolds a
     // little faster and has no spinner
     in property <bool> empty;
@@ -642,18 +641,18 @@ export component AskWindow inherits Window {
     property <bool> open: root.state == 1;
     property <length> strip: 34px;
 
-    // The cross's centre: right of the card's middle at the bottom, left of
-    // the dot in the corner. The pencil is left of it; the field ends there
-    property <length> close-cx: root.bottom ? root.orb-x + root.card-width / 2 - 20px : root.orb-x - 30px;
+    // The cross's centre: right of the card's middle at the bottom. The
+    // pencil is left of it; the field ends there
+    property <length> close-cx: root.orb-x + root.card-width / 2 - 20px;
     property <length> pencil-cx: root.close-cx - 28px;
     // The open card's left edge, in the window
-    property <length> open-left: root.bottom ? root.orb-x - root.card-width / 2 : root.orb-x + root.orb-inset - root.card-width;
+    property <length> open-left: root.orb-x - root.card-width / 2;
     // The field in the card: from right of the dot (moved to the left end at
-    // the bottom of the screen) or the card's edge, to left of the cross
+    // the bottom of the screen), to left of the cross
     property <length> field-right: root.close-cx - 18px - root.open-left;
     // With Save chat the open field leaves room for its plus at the bottom of
     // the screen, where the plus sits on its left
-    property <length> field-left: root.bottom ? root.orb-inset + 16px : 12px;
+    property <length> field-left: root.orb-inset + 16px;
     // Tall enough for its text, from two lines to about seven, then it scrolls
     property <length> field-want: max(56px, min(150px, input.preferred-height + 16px));
     property <length> field-h: root.typing && root.field-tall ? root.field-want : 20px;
@@ -666,8 +665,8 @@ export component AskWindow inherits Window {
         easing: cubic-bezier(0.22, 1, 0.36, 1);
     }
     // The dot slides to the card's left end at the bottom of the screen, out
-    // of the field's way; in the corner it is out of the way already
-    property <length> orb-shift: root.typing && root.bottom ? root.orb-inset - root.card-width / 2 : 0px;
+    // of the field's way
+    property <length> orb-shift: root.typing ? root.orb-inset - root.card-width / 2 : 0px;
     animate orb-shift {
         delay: root.typing ? 0ms : 60ms;
         duration: 340ms;
@@ -729,7 +728,7 @@ export component AskWindow inherits Window {
 
     frame := Rectangle {
         x: 0;
-        y: root.gone ? (root.bottom ? 64px : -64px) : 0px;
+        y: root.gone ? 64px : 0px;
         width: root.width;
         height: root.height;
         opacity: root.gone ? 0 : 1;
@@ -768,13 +767,12 @@ export component AskWindow inherits Window {
             }
         }
 
-        // Only the size is animated; the place follows from it, so the edges
-        // at the dot (the screen's edge, the corner or the middle) stay put.
-        // Animated apart, the place and the size drifted, and a card at the
-        // bottom slid down while it grew
+        // Only the size is animated; the place follows from it, so the edge
+        // at the dot (the screen's edge) stays put. Animated apart, the place
+        // and the size drifted, and the card slid down while it grew
         card := Box {
-            x: root.bottom ? root.orb-x - self.width / 2 : root.orb-x + root.anchor - self.width;
-            y: root.bottom ? root.orb-y + root.anchor - self.height : root.orb-y - root.anchor;
+            x: root.orb-x - self.width / 2;
+            y: root.orb-y + root.anchor - self.height;
             width: root.open ? root.card-width : 40px;
             height: !root.open ? 40px : root.motion == 0 ? root.shown-height : root.open-height;
             radius: root.open ? 16px : 20px;
@@ -807,7 +805,7 @@ export component AskWindow inherits Window {
             // takes its place while it is open; the answer's flash says it)
             Rectangle {
                 x: 1px;
-                y: root.bottom ? parent.height - 1px - root.strip : 1px;
+                y: parent.height - 1px - root.strip;
                 width: root.card-width - 2px;
                 height: root.strip;
                 Text {
@@ -826,7 +824,7 @@ export component AskWindow inherits Window {
             // text keeps its place while the card grows to it
             flick := Flickable {
                 x: 1px;
-                y: root.bottom ? parent.height - 1px - root.bar - self.height : 1px + root.bar;
+                y: parent.height - 1px - root.bar - self.height;
                 width: root.card-width - 2px;
                 height: max(0px, root.open-height - 2px - root.bar);
                 content-width: self.width;
@@ -850,8 +848,8 @@ export component AskWindow inherits Window {
                     width: flick.width;
                     padding-left: 10px;
                     padding-right: 10px;
-                    padding-top: root.bottom ? root.content-pad : 0px;
-                    padding-bottom: root.bottom ? 0px : root.content-pad;
+                    padding-top: root.content-pad;
+                    padding-bottom: 0px;
 
                     // Opened empty, before the first question: which hotkey asks.
                     // It fades as the field opens and folds away as the field
@@ -960,7 +958,7 @@ export component AskWindow inherits Window {
                     easing: cubic-bezier(0.22, 1, 0.36, 1);
                 }
                 x: self.left;
-                y: root.bottom ? parent.height - 8px - self.height : 8px;
+                y: parent.height - 8px - self.height;
                 width: root.field-right - self.left;
                 height: root.field-h;
                 animate height {
@@ -1161,11 +1159,10 @@ export component AskWindow inherits Window {
                 }
             }
         }
-        // Left of the open field at the bottom of the screen; in the corner
-        // it sits right of the send button, under the dot
+        // Left of the open field at the bottom of the screen
         NewChatButton {
-            x: root.bottom ? root.open-left + 6px : root.orb-x - 12px;
-            y: root.orb-y - 12px + (root.bottom ? -30px : 30px);
+            x: root.open-left + 6px;
+            y: root.orb-y - 12px - 30px;
             shown: root.save-chat && root.has-chat && root.content-in && root.field-tall;
             fade-delay: 60ms;
             clicked => {
@@ -1179,7 +1176,7 @@ export component AskWindow inherits Window {
             property <bool> ready: root.field-text != "";
             property <bool> up: root.field-tall || (root.typing && self.opacity > 0);
             x: root.close-cx - 12px;
-            y: root.orb-y - 12px + (self.up ? (root.bottom ? -30px : 30px) : 0px);
+            y: root.orb-y - 12px + (self.up ? -30px : 0px);
             width: 24px;
             height: 24px;
             border-radius: 6px;

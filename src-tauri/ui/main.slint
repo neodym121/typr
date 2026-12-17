@@ -54,6 +54,9 @@ export component MainWindow inherits Window {
     property <length> content-pad-x: root.width < 820px ? 20px : 36px;
     property <length> main-w: max(320px, root.width - root.sidebar-w);
     property <length> page-w: min(720px, max(280px, root.main-w - 2 * root.content-pad-x));
+    // Frameless window controls: same 4px gap above and below the 28px buttons
+    property <length> win-controls-gap: 4px;
+    property <length> win-controls-height: 28px;
     in property <string> app-version: "";
     // 0 = basics, 1 = engine, 2 = postprocess, 3 = ask, 4 = selectedit, 5 = history
     in-out property <int> active-section: 0;
@@ -77,7 +80,6 @@ export component MainWindow inherits Window {
     // ── Basics page state ──────────────────────────────────
     in property <string> mic-label: "System default";
     in-out property <bool> basics-show-indicator: true;
-    in property <int> basics-indicator-position: 0;
     in-out property <bool> basics-sounds: true;
     in-out property <bool> basics-save-chat: false;
     in-out property <bool> basics-ignore-fullscreen: false;
@@ -240,7 +242,6 @@ export component MainWindow inherits Window {
 
     // ── Callbacks: Basics ──────────────────────────────────
     callback basics-indicator-toggled(bool);
-    callback basics-indicator-position-changed(int);
     callback basics-sounds-toggled(bool);
     callback basics-save-chat-toggled(bool);
     callback basics-fullscreen-toggled(bool);
@@ -543,9 +544,10 @@ export component MainWindow inherits Window {
         VerticalLayout {
             horizontal-stretch: 1;
 
-            // Frameless top drag strip (.titlebar)
+            // Frameless top drag strip (.titlebar): the 1px bottom hairline
+            // sits the same gap below the buttons as the top edge sits above
             Rectangle {
-                height: 24px;
+                height: root.win-controls-height + 2 * root.win-controls-gap + 1px;
 
                 TouchArea {
                     pointer-event(ev) => {
@@ -591,7 +593,6 @@ export component MainWindow inherits Window {
                                 mic-label: root.mic-label;
                                 mic-dropdown-open: root.active-dropdown-id == "mic";
                                 show-indicator <=> root.basics-show-indicator;
-                                indicator-position: root.basics-indicator-position;
                                 sounds <=> root.basics-sounds;
                                 save-chat <=> root.basics-save-chat;
                                 ignore-fullscreen <=> root.basics-ignore-fullscreen;
@@ -604,7 +605,6 @@ export component MainWindow inherits Window {
 
                                 open-mic-dropdown(x, y, w, h) => { root.open-dropdown("mic", x, y, w, h); }
                                 indicator-toggled(v) => { root.basics-indicator-toggled(v); }
-                                indicator-position-changed(i) => { root.basics-indicator-position-changed(i); }
                                 sounds-toggled(v) => { root.basics-sounds-toggled(v); }
                                 save-chat-toggled(v) => { root.basics-save-chat-toggled(v); }
                                 fullscreen-toggled(v) => { root.basics-fullscreen-toggled(v); }
@@ -926,15 +926,15 @@ export component MainWindow inherits Window {
 
     // ── Layer 5: Frameless Window Controls (.window-controls) ──
     HorizontalLayout {
-        x: root.width - 76px;
-        y: 4px;
+        x: root.width - 72px - root.win-controls-gap;
+        y: root.win-controls-gap;
         width: 72px;
-        height: 28px;
+        height: root.win-controls-height;
         spacing: 0px;
 
         min-btn := TouchArea {
             width: 36px;
-            height: 28px;
+            height: root.win-controls-height;
             mouse-cursor: pointer;
             clicked => { root.minimize-window(); }
 
@@ -954,7 +954,7 @@ export component MainWindow inherits Window {
 
         close-btn := TouchArea {
             width: 36px;
-            height: 28px;
+            height: root.win-controls-height;
             mouse-cursor: pointer;
             clicked => { root.close-window(); }
 

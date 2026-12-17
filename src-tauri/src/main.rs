@@ -74,10 +74,9 @@ fn main() {
         log::error!("Failed to start the tray icon: {}", e);
     }
 
-    // Recording indicator (small mic, always on top, top right or bottom
-    // centre). It waits behind the edge of the screen or the taskbar and
-    // slides in only while dictating
-    overlay::create(startup_settings.indicator_position);
+    // Recording indicator (small mic, always on top, bottom centre). It waits
+    // behind the taskbar and slides in only while dictating
+    overlay::create();
     app_ops::sync_overlay(&core);
 
     if let Err(e) = app_ops::register_hotkeys(&core, &startup_settings) {
