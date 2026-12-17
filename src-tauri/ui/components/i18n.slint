@@ -97,7 +97,7 @@ export global Strings {
     in-out property <string> post-enabled: "Post-processing";
     in-out property <string> post-enabled-hint: "Send every dictation through the model below";
     in-out property <string> post-translate: "Translation";
-    in-out property <string> post-translate-hint: "Translates every dictation into the language below with the same model. When you already speak it, the text isn't translated";
+    in-out property <string> post-translate-hint: "Translates every dictation into the language below with the same model";
     in-out property <string> post-provider: "Provider";
     in-out property <string> post-provider-hint: "Service that runs the model";
     in-out property <string> post-refresh: "Refresh";
@@ -105,8 +105,8 @@ export global Strings {
     in-out property <string> post-style: "Style";
     in-out property <string> post-base: "Base";
     in-out property <string> post-custom: "Custom";
-    in-out property <string> post-base-hint: "Fixes mistakes, removes fillers and digressions, punctuates correctly — the text as the speaker meant to write it";
-    in-out property <string> post-custom-hint: "Describe how the text should be edited. The model only edits the dictation and never answers it";
+    in-out property <string> post-base-hint: "Fixes mistakes, removes fillers and digressions, punctuates correctly";
+    in-out property <string> post-custom-hint: "Describe how the text should be edited.";
     in-out property <string> post-custom-placeholder: "e.g. Write in a friendly tone and add emoji where they fit";
     in-out property <string> post-append-space: "Space after text";
     in-out property <string> post-append-space-hint: "Adds a space after the pasted text, so the next phrase doesn't stick to it. Works even with post-processing off";
@@ -116,7 +116,7 @@ export global Strings {
     in-out property <string> ask-desc: "Ask the AI about selected text or anything else, out loud or in writing";
     in-out property <string> ask-enabled: "Quick Ask";
     in-out property <string> ask-search: "Search the web";
-    in-out property <string> ask-search-hint: "When a question needs fresh facts, the model looks them up with Exa and names its sources";
+    in-out property <string> ask-search-hint: "When a question needs fresh facts, the model will use web search";
     in-out property <string> ask-nothink: "NoThink";
     in-out property <string> ask-nothink-hint: "Ask the model not to reason, or to reason as little as it can";
     in-out property <string> ask-nothink-mode: "Parameter";
@@ -156,7 +156,6 @@ export global Strings {
     // Settings tabs: API keys, Hotkeys, Developer
     in-out property <string> keys-desc: "AI providers";
     in-out property <string> keys-search-title: "Web search";
-    in-out property <string> keys-note: "The keys are kept on this computer only";
 
     in-out property <string> hotkeys-dictation: "Dictation";
     in-out property <string> hotkeys-ask: "Quick Ask";

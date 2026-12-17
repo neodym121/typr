@@ -240,8 +240,8 @@ export component SettingsModal inherits Rectangle {
 
                         // Slint attribution: plain logo + caption at the bottom left
                         if root.active-tab == 0: HorizontalLayout {
-                            padding-top: 16px;
-                            padding-left: 2px;
+                            padding-top: 24px;
+                            padding-left: 16px;
                             spacing: 10px;
                             alignment: start;
 
@@ -307,16 +307,6 @@ export component SettingsModal inherits Rectangle {
                                             submitted(v) => { root.api-key-committed(k.id, v); }
                                         }
                                     }
-                                }
-                            }
-
-                            VerticalLayout {
-                                padding-top: 12px;
-                                Text {
-                                    text: Strings.keys-note;
-                                    font-size: 12px;
-                                    color: Theme.text-faint;
-                                    wrap: word-wrap;
                                 }
                             }
                         }
@@ -516,17 +506,17 @@ export component SettingsModal inherits Rectangle {
                                         spacing: 8px;
 
                                         Text {
-                                            width: 64px;
+                                            width: 82px;
                                             text: item.time;
-                                            font-family: "Consolas";
+                                            font-family: "JetBrains Mono";
                                             font-size: 11px;
                                             color: Theme.text-faint;
                                         }
 
                                         Text {
-                                            width: 34px;
+                                            width: 22px;
                                             text: item.level-short;
-                                            font-family: "Consolas";
+                                            font-family: "JetBrains Mono";
                                             font-size: 10px;
                                             font-weight: 600;
                                             color: item.level == "ERROR" ? Theme.accent-light
@@ -535,9 +525,9 @@ export component SettingsModal inherits Rectangle {
                                         }
 
                                         Text {
-                                            width: 68px;
+                                            width: 84px;
                                             text: item.source;
-                                            font-family: "Consolas";
+                                            font-family: "JetBrains Mono";
                                             font-size: 11px;
                                             color: Theme.text-muted;
                                             overflow: elide;
@@ -546,7 +536,7 @@ export component SettingsModal inherits Rectangle {
                                         Text {
                                             horizontal-stretch: 1;
                                             text: item.message;
-                                            font-family: "Consolas";
+                                            font-family: "JetBrains Mono";
                                             font-size: 11.5px;
                                             color: item.level == "ERROR" ? Theme.accent-light : Theme.text-primary;
                                             wrap: word-wrap;

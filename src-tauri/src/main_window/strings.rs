@@ -141,7 +141,6 @@ pub fn apply(ui: &super::ui::MainWindow, lang: &str) {
     s.set_history_processing(t(lang, "history.processing").into());
     s.set_keys_desc(t(lang, "keys.desc").into());
     s.set_keys_search_title(t(lang, "keys.searchTitle").into());
-    s.set_keys_note(t(lang, "keys.note").into());
     s.set_hotkeys_dictation(t(lang, "hotkeys.dictation").into());
     s.set_hotkeys_ask(t(lang, "hotkeys.ask").into());
     s.set_hotkeys_select(t(lang, "hotkeys.select").into());
