@@ -14,7 +14,7 @@ import { Theme } from "components/theme.slint";
 import { Strings } from "components/i18n.slint";
 import {
     ApiKeyItem, DropdownItem, HistoryItem, LocalModelItem, LogItem,
-    ModelOption, SetupModelItem, SidebarNavButton, StatusPill,
+    ModelOption, SetupModelItem, SidebarNavButton, StatusDetail, StatusPill,
     TranslateLanguageItem,
 } from "components/widgets.slint";
 import { DropdownPopup } from "components/dropdown_popup.slint";
@@ -71,6 +71,7 @@ export component MainWindow inherits Window {
     in property <string> hotkey-display: "Ctrl+Shift+Space";
     in property <string> ask-hotkey-display: "Ctrl+Alt";
     in property <string> select-edit-hotkey-display: "Ctrl+Shift+E";
+    in property <string> post-process-hotkey-display: "Ctrl+Alt+P";
     in property <int> recording-mode-index: 1;
     in property <bool> local-supported: true;
     in property <string> recognition-lang-label: "Detect automatically";
@@ -104,7 +105,8 @@ export component MainWindow inherits Window {
     in-out property <bool> engine-fallback-local: true;
 
     // ── Post-processing page state ─────────────────────────
-    in-out property <bool> post-enabled: false;
+    // 0 = off, 1 = always, 2 = only with its own hotkey
+    in-out property <int> post-mode-index: 0;
     in-out property <bool> post-translate: false;
     in property <[TranslateLanguageItem]> post-translate-languages;
     in property <string> post-provider: "gemini";
@@ -193,6 +195,8 @@ export component MainWindow inherits Window {
     in property <bool> ask-hotkey-hint-error: false;
     in property <string> select-edit-hotkey-hint: "";
     in property <bool> select-edit-hotkey-hint-error: false;
+    in property <string> post-process-hotkey-hint: "";
+    in property <bool> post-process-hotkey-hint-error: false;
     in property <int> log-level-index: 0;
     in property <string> log-count-all: "0";
     in property <string> log-count-error: "0";
@@ -260,7 +264,7 @@ export component MainWindow inherits Window {
     callback engine-fallback-toggled(bool);
 
     // ── Callbacks: Post-processing ─────────────────────────
-    callback post-enabled-toggled(bool);
+    callback post-mode-changed(int);
     callback post-translate-toggled(bool);
     callback post-translate-language-picked(string);
     callback post-polza-provider-changed(string);
@@ -414,11 +418,11 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // Status indicator pill
+                // Status indicator pill: always one line high, so errors and
+                // notices never push the navigation down
                 StatusPill {
                     state: root.status-state;
                     label: root.status-label;
-                    detail: root.status-detail;
                 }
 
                 Rectangle { height: 10px; }
@@ -489,7 +493,16 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                Rectangle { vertical-stretch: 1; }
+                // Error/notice details sit in the flexible space between the
+                // navigation and the footer. StatusDetail clips its own text
+                // and takes no preferred height, so long messages never push
+                // the navigation or the Settings button.
+                StatusDetail {
+                    vertical-stretch: 1;
+                    text: root.status-detail;
+                    error: root.status-state == "error";
+                    text-width: root.sidebar-w - 24px;
+                }
 
                 // Sidebar footer: optional update notification + Settings button
                 VerticalLayout {
@@ -649,7 +662,7 @@ export component MainWindow inherits Window {
                             }
 
                             if root.active-section == 2: PostProcessPage {
-                                enabled <=> root.post-enabled;
+                                mode-index <=> root.post-mode-index;
                                 translate <=> root.post-translate;
                                 lang-cols: root.width < 820px ? 3 : 4;
                                 translate-languages: root.post-translate-languages;
@@ -676,7 +689,7 @@ export component MainWindow inherits Window {
                                 nothink-test-outcome: root.post-nothink-test-outcome;
                                 append-space <=> root.post-append-space;
 
-                                enabled-toggled(v) => { root.post-enabled-toggled(v); }
+                                mode-changed(i) => { root.post-mode-changed(i); }
                                 translate-toggled(v) => { root.post-translate-toggled(v); }
                                 translate-language-picked(code) => { root.post-translate-language-picked(code); }
                                 open-provider-dropdown(x, y, w, h) => { root.open-dropdown("post-provider", x, y, w, h); }
@@ -811,6 +824,7 @@ export component MainWindow inherits Window {
         hotkey-display: root.hotkey-display;
         ask-hotkey-display: root.ask-hotkey-display;
         select-edit-hotkey-display: root.select-edit-hotkey-display;
+        post-process-hotkey-display: root.post-process-hotkey-display;
         recording-slot: root.recording-hotkey-slot;
         dictation-hint: root.dictation-hotkey-hint;
         dictation-hint-error: root.dictation-hotkey-hint-error;
@@ -818,6 +832,8 @@ export component MainWindow inherits Window {
         ask-hint-error: root.ask-hotkey-hint-error;
         select-edit-hint: root.select-edit-hotkey-hint;
         select-edit-hint-error: root.select-edit-hotkey-hint-error;
+        post-process-hint: root.post-process-hotkey-hint;
+        post-process-hint-error: root.post-process-hotkey-hint-error;
         recording-mode-index: root.recording-mode-index;
         log-level-index: root.log-level-index;
         log-count-all: root.log-count-all;

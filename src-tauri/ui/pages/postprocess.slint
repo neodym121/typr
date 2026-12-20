@@ -72,7 +72,8 @@ component LangTile inherits TouchArea {
 }
 
 export component PostProcessPage inherits VerticalLayout {
-    in-out property <bool> enabled: false;
+    // 0 = off, 1 = always, 2 = only with its own hotkey
+    in-out property <int> mode-index: 0;
     in-out property <bool> translate: false;
     in property <int> lang-cols: 4;
     // 16 translation languages ordered consistently with TranslationLanguage
@@ -105,7 +106,7 @@ export component PostProcessPage inherits VerticalLayout {
 
     in-out property <bool> append-space: false;
 
-    callback enabled-toggled(bool);
+    callback mode-changed(int);
     callback translate-toggled(bool);
     callback translate-language-picked(string);
     callback open-provider-dropdown(length, length, length, length);
@@ -133,9 +134,13 @@ export component PostProcessPage inherits VerticalLayout {
             PrefRow {
                 name: Strings.post-enabled;
                 hint: Strings.post-enabled-hint;
-                ToggleSwitch {
-                    checked <=> root.enabled;
-                    toggled(v) => { root.enabled-toggled(v); }
+                SegmentedControl {
+                    count: 3;
+                    active: root.mode-index;
+                    label0: Strings.post-mode-off;
+                    label1: Strings.post-mode-always;
+                    label2: Strings.post-mode-hotkey;
+                    selected(i) => { root.mode-changed(i); }
                 }
             }
 

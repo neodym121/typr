@@ -54,12 +54,15 @@ pub fn notify_error(app: &AppHandle, message: &str) {
     overlay::flash_error();
 }
 
-/// Why a recording runs: a dictation to paste at the cursor, or a
-/// Select&Edit instruction about the text selected in the window in front.
+/// Why a recording runs: a dictation to paste at the cursor, a dictation
+/// that goes through post-processing (its own hotkey), or a Select&Edit
+/// instruction about the text selected in the window in front.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Purpose {
     #[default]
     Dictation,
+    /// A dictation from the post-processing hotkey (Hotkey mode)
+    PostProcess,
     SelectEdit,
 }
 
@@ -280,7 +283,7 @@ async fn process(
     log::info!("Transcribing with engine '{}'", settings.engine);
     let duration = captured.duration_secs;
     // The recording itself, for playback in History (a question is dropped)
-    let history_audio = (purpose == Purpose::Dictation)
+    let history_audio = (purpose != Purpose::SelectEdit)
         .then(|| audio::encode_wav(&captured.samples).ok())
         .flatten()
         .map(|bytes| history::Audio { bytes, extension: "wav".to_string() });
@@ -326,30 +329,37 @@ async fn process(
     log::info!("Transcribed text: {}", text);
 
     // Something was selected, or the quick ask window is open: the
-    // speech is a question for the model, not text to paste
-    if let Some(question) = ask::claim(settings).await {
-        let question_text = for_assistant(settings, text).await;
-        ask::ask(app, settings, question, &question_text).await?;
-        return Ok(Outcome::Asked);
+    // speech is a question for the model, not text to paste. A dictation
+    // from the post-processing hotkey is never a question
+    if purpose == Purpose::Dictation {
+        if let Some(question) = ask::claim(settings).await {
+            let question_text = for_assistant(settings, text).await;
+            ask::ask(app, settings, question, &question_text).await?;
+            return Ok(Outcome::Asked);
+        }
     }
 
-    // A dictation already in the language it would be translated into
-    // isn't translated; with post-processing off it isn't sent at all
+    // The dictation hotkey sends its text to the model only in Always mode;
+    // the post-processing hotkey always does. A dictation already in the
+    // language it would be translated into isn't translated.
     let config = &settings.post_process;
-    let translate_to = config.translate.then_some(config.translate_to).filter(|&language| {
-        let already = translate::is_written_in(&text, language);
-        if already {
-            log::info!("The text is already in {}, not translating it", language.name());
-        }
-        !already
-    });
+    let sends_to_model = config.automatic() || purpose == Purpose::PostProcess;
+    let translate_to = (sends_to_model && config.translate)
+        .then_some(config.translate_to)
+        .filter(|&language| {
+            let already = translate::is_written_in(&text, language);
+            if already {
+                log::info!("The text is already in {}, not translating it", language.name());
+            }
+            !already
+        });
 
     // A failed post-processing never loses the dictation: the text is
     // pasted as transcribed and the error is shown afterwards
     let mut post_process_error = None;
     let mut processed = None;
     let step = if config.enabled { "Post-processing" } else { "Translation" };
-    if config.enabled || translate_to.is_some() {
+    if sends_to_model && (config.enabled || translate_to.is_some()) {
         match postprocess::process(settings, &text, translate_to).await {
             Ok(edited) => {
                 log::info!("{} result: {}", step, edited);

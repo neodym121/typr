@@ -378,6 +378,10 @@ pub struct ProviderModel {
 #[serde(default)]
 pub struct PostProcess {
     pub enabled: bool,
+    /// Post-processing runs only for dictations made with its own hotkey;
+    /// the dictation hotkey pastes the text as transcribed
+    #[serde(rename = "workOnHotkey")]
+    pub work_on_hotkey: bool,
     pub provider: PostProvider,
     pub preset: Preset,
     /// The user's own instructions for the "custom" preset
@@ -404,6 +408,12 @@ impl PostProcess {
     /// Whether dictations go to the model at all (edited, translated or both)
     pub fn uses_model(&self) -> bool {
         self.enabled || self.translate
+    }
+
+    /// Whether a dictation from the dictation hotkey goes to the model by
+    /// itself (Always), rather than only through the post-processing hotkey
+    pub fn automatic(&self) -> bool {
+        self.enabled && !self.work_on_hotkey
     }
 
     pub fn provider_settings(&self, provider: PostProvider) -> &ProviderModel {
@@ -556,6 +566,10 @@ pub struct Settings {
     /// a mouse button
     #[serde(rename = "selectEditHotkey")]
     pub select_edit_hotkey: String,
+    /// Records a dictation that goes through post-processing (Hotkey mode):
+    /// keys, a modifier alone or a mouse button
+    #[serde(rename = "postProcessHotkey")]
+    pub post_process_hotkey: String,
     /// Select&Edit: rewrites the selected text the way a spoken instruction
     /// asks
     #[serde(rename = "selectEdit")]
@@ -618,6 +632,7 @@ impl Default for Settings {
             hotkey: "Ctrl+Shift+Space".to_string(),
             ask_hotkey: "Ctrl+Alt".to_string(),
             select_edit_hotkey: "Ctrl+Shift+E".to_string(),
+            post_process_hotkey: "Ctrl+Alt+P".to_string(),
             append_space: false,
             show_indicator: true,
             sounds: true,
@@ -703,12 +718,13 @@ impl Settings {
     /// only whether they are set.
     pub fn summary(&self) -> String {
         format!(
-            "engine={}, mode={}, hotkey={}, askHotkey={}, selectEditHotkey={}, appendSpace={}, mic='{}', recognitionLanguage={}, fallbackLocal={}, apiKeys={}, groqModel={}, polzaModel={}, polzaProvider={}, assemblyaiModel={}, localModel={}, localBackend={}, localUnload={}, showIndicator={}, sounds={}, ignoreFullscreen={}, language={}, assistantsPostProcess={}, historyLimit={}, postProcess={}, quickAsk={}, selectEdit={}, checkUpdates={}, developerMode={}",
+            "engine={}, mode={}, hotkey={}, askHotkey={}, selectEditHotkey={}, postProcessHotkey={}, appendSpace={}, mic='{}', recognitionLanguage={}, fallbackLocal={}, apiKeys={}, groqModel={}, polzaModel={}, polzaProvider={}, assemblyaiModel={}, localModel={}, localBackend={}, localUnload={}, showIndicator={}, sounds={}, ignoreFullscreen={}, language={}, assistantsPostProcess={}, historyLimit={}, postProcess={}, quickAsk={}, selectEdit={}, checkUpdates={}, developerMode={}",
             self.engine,
             self.recording_mode,
             self.hotkey,
             self.ask_hotkey,
             self.select_edit_hotkey,
+            self.post_process_hotkey,
             self.append_space,
             self.microphone,
             or_auto(&self.recognition_language),
@@ -756,7 +772,13 @@ impl Settings {
         let model = pp.provider_settings(pp.provider).model.as_str();
         format!(
             "{} (provider {}, model {}, preset {}, translate {}, nothink {}/{}, key {})",
-            if pp.enabled { "on" } else { "off" },
+            if !pp.enabled {
+                "off"
+            } else if pp.work_on_hotkey {
+                "hotkey"
+            } else {
+                "always"
+            },
             pp.provider,
             if model.is_empty() { "none" } else { model },
             pp.preset,
@@ -814,6 +836,7 @@ impl Settings {
         changed("hotkey", &old.hotkey, &self.hotkey);
         changed("askHotkey", &old.ask_hotkey, &self.ask_hotkey);
         changed("selectEditHotkey", &old.select_edit_hotkey, &self.select_edit_hotkey);
+        changed("postProcessHotkey", &old.post_process_hotkey, &self.post_process_hotkey);
         changed("recognitionLanguage", &old.recognition_language, &self.recognition_language);
         changed("fallbackLocal", &old.fallback_local, &self.fallback_local);
         changed("groqModel", &old.groq_model, &self.groq_model);
@@ -837,6 +860,7 @@ impl Settings {
         let pp_old = &old.post_process;
         let pp_new = &self.post_process;
         changed("postProcess.enabled", &pp_old.enabled, &pp_new.enabled);
+        changed("postProcess.workOnHotkey", &pp_old.work_on_hotkey, &pp_new.work_on_hotkey);
         changed("postProcess.provider", &pp_old.provider, &pp_new.provider);
         changed("postProcess.preset", &pp_old.preset, &pp_new.preset);
         changed("postProcess.translate", &pp_old.translate, &pp_new.translate);
@@ -941,8 +965,9 @@ mod tests {
                 settings.hotkey.as_str(),
                 settings.ask_hotkey.as_str(),
                 settings.select_edit_hotkey.as_str(),
+                settings.post_process_hotkey.as_str(),
             ),
-            ("default", "Ctrl+Shift+Space", "Ctrl+Alt", "Ctrl+Shift+E")
+            ("default", "Ctrl+Shift+Space", "Ctrl+Alt", "Ctrl+Shift+E", "Ctrl+Alt+P")
         );
         assert!(!settings.select_edit.enabled);
         assert_eq!(settings.select_edit.provider, PostProvider::Gemini);
@@ -951,6 +976,8 @@ mod tests {
         assert_eq!(settings.groq_model, "whisper-large-v3-turbo");
         assert!(!settings.append_space);
         assert!(!settings.post_process.enabled);
+        assert!(!settings.post_process.work_on_hotkey);
+        assert!(!settings.post_process.automatic());
         assert_eq!(settings.post_process.provider, PostProvider::Gemini);
         assert_eq!(settings.post_process.preset, Preset::Base);
         assert_eq!(settings.polza_model, "openai/whisper-large-v3");
@@ -985,6 +1012,8 @@ mod tests {
         assert_eq!(settings.quick_ask, QuickAsk::default());
         assert_eq!(settings.select_edit, SelectEdit::default());
         assert_eq!(settings.select_edit_hotkey, "Ctrl+Shift+E");
+        assert_eq!(settings.post_process_hotkey, "Ctrl+Alt+P");
+        assert!(!settings.post_process.work_on_hotkey);
         assert!(!settings.post_process_assistants);
         assert!(settings.show_indicator);
         assert!(settings.sounds);
@@ -1093,6 +1122,27 @@ mod tests {
         assert!(changes.contains("postProcess.translate: 'false' → 'true'"));
         assert!(changes.contains("postProcess.translateTo: 'en' → 'es'"));
         assert!(settings.summary().contains("translate to es"));
+    }
+
+    #[test]
+    fn test_post_processing_work_on_hotkey() {
+        // An older config with `enabled` only means Always on
+        let settings: Settings = serde_json::from_str(r#"{"postProcess":{"enabled":true}}"#).unwrap();
+        assert!(settings.post_process.enabled);
+        assert!(!settings.post_process.work_on_hotkey);
+        assert!(settings.post_process.automatic());
+
+        let settings =
+            Settings::from_json(r#"{"postProcess":{"enabled":true,"workOnHotkey":true}}"#);
+        assert!(settings.post_process.enabled);
+        assert!(settings.post_process.work_on_hotkey);
+        assert!(!settings.post_process.automatic());
+        assert!(settings.post_process.uses_model());
+
+        let changes = settings.describe_changes(&Settings::default()).join("; ");
+        assert!(changes.contains("postProcess.enabled: 'false' → 'true'"));
+        assert!(changes.contains("postProcess.workOnHotkey: 'false' → 'true'"));
+        assert!(settings.summary().contains("postProcess=hotkey"));
     }
 
     #[test]

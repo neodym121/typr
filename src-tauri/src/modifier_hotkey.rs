@@ -62,6 +62,7 @@ pub enum Slot {
     Dictation,
     Ask,
     SelectEdit,
+    PostProcess,
 }
 
 impl Slot {
@@ -71,6 +72,7 @@ impl Slot {
             Slot::Dictation => 0,
             Slot::Ask => 1,
             Slot::SelectEdit => 2,
+            Slot::PostProcess => 3,
         }
     }
 }
@@ -236,7 +238,7 @@ mod imp {
     const VK_LMENU: u32 = 0xA4;
     const VK_RMENU: u32 = 0xA5;
 
-    const SLOTS: usize = 3;
+    const SLOTS: usize = 4;
 
     /// One slot's hotkey: its chord, what it reports and where its signals go
     struct Binding {
@@ -250,7 +252,7 @@ mod imp {
         hide_alt: bool,
     }
 
-    static BINDINGS: Mutex<[Option<Binding>; SLOTS]> = Mutex::new([None, None, None]);
+    static BINDINGS: Mutex<[Option<Binding>; SLOTS]> = Mutex::new([None, None, None, None]);
     /// The thread that owns the hook and runs its message loop; holding the
     /// lock also keeps two starts or stops from mixing
     static HOOK_THREAD: Mutex<Option<u32>> = Mutex::new(None);
@@ -476,6 +478,7 @@ pub fn stop_all() {
     imp::stop(Slot::Dictation);
     imp::stop(Slot::Ask);
     imp::stop(Slot::SelectEdit);
+    imp::stop(Slot::PostProcess);
 }
 
 /// A key was consumed for something else (Escape cancelling a recording went

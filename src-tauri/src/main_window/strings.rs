@@ -85,6 +85,9 @@ pub fn apply(ui: &super::ui::MainWindow, lang: &str) {
     s.set_post_desc(t(lang, "post.desc").into());
     s.set_post_enabled(t(lang, "post.enabled").into());
     s.set_post_enabled_hint(t(lang, "post.enabledHint").into());
+    s.set_post_mode_off(t(lang, "post.modeOff").into());
+    s.set_post_mode_always(t(lang, "post.modeAlways").into());
+    s.set_post_mode_hotkey(t(lang, "post.modeHotkey").into());
     s.set_post_translate(t(lang, "post.translate").into());
     s.set_post_translate_hint(t(lang, "post.translateHint").into());
     s.set_post_provider(t(lang, "post.provider").into());
@@ -141,6 +144,7 @@ pub fn apply(ui: &super::ui::MainWindow, lang: &str) {
     s.set_hotkeys_ask(t(lang, "hotkeys.ask").into());
     s.set_hotkeys_select(t(lang, "hotkeys.select").into());
     s.set_recording_hotkey(t(lang, "recording.hotkey").into());
+    s.set_recording_post_hotkey(t(lang, "recording.postHotkey").into());
     s.set_recording_mode(t(lang, "recording.mode").into());
     s.set_recording_mode_hint(t(lang, "recording.modeHint").into());
     s.set_recording_toggle(t(lang, "recording.toggle").into());

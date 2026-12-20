@@ -13,6 +13,7 @@ pub enum Slot {
     Dictation = 1,
     Ask = 2,
     SelectEdit = 3,
+    PostProcess = 4,
 }
 
 #[cfg(target_os = "windows")]
@@ -41,7 +42,7 @@ mod imp {
     use super::Slot;
     use crate::keyboard::{HotkeyKeys, ShortcutSpec};
 
-    const SLOTS: usize = 3;
+    const SLOTS: usize = 4;
     const WM_APP_CMD: u32 = WM_APP + 1;
     const RELEASE_TIMER_ID: usize = 1;
     const RELEASE_POLL_MS: u32 = 10;
@@ -51,6 +52,7 @@ mod imp {
             Slot::Dictation => 0,
             Slot::Ask => 1,
             Slot::SelectEdit => 2,
+            Slot::PostProcess => 3,
         }
     }
 

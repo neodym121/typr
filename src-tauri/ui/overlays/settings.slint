@@ -30,7 +30,8 @@ export component SettingsModal inherits Rectangle {
     in property <string> hotkey-display: "Ctrl+Shift+Space";
     in property <string> ask-hotkey-display: "Ctrl+Alt";
     in property <string> select-edit-hotkey-display: "Ctrl+Shift+E";
-    // "" | "dictation" | "ask" | "selectedit"
+    in property <string> post-process-hotkey-display: "Ctrl+Alt+P";
+    // "" | "dictation" | "ask" | "selectedit" | "postprocess"
     in property <string> recording-slot: "";
     in property <string> dictation-hint: "";
     in property <bool> dictation-hint-error: false;
@@ -38,6 +39,8 @@ export component SettingsModal inherits Rectangle {
     in property <bool> ask-hint-error: false;
     in property <string> select-edit-hint: "";
     in property <bool> select-edit-hint-error: false;
+    in property <string> post-process-hint: "";
+    in property <bool> post-process-hint-error: false;
     // 0 = toggle, 1 = push-to-talk
     in property <int> recording-mode-index: 1;
 
@@ -331,6 +334,17 @@ export component SettingsModal inherits Rectangle {
                                         text: root.hotkey-display;
                                         recording: root.recording-slot == "dictation";
                                         clicked => { root.start-record-hotkey("dictation"); }
+                                    }
+                                }
+
+                                PrefRow {
+                                    name: Strings.recording-post-hotkey;
+                                    hint: root.post-process-hint-error ? "" : root.post-process-hint;
+                                    error-text: root.post-process-hint-error ? root.post-process-hint : "";
+                                    KeyCapButton {
+                                        text: root.post-process-hotkey-display;
+                                        recording: root.recording-slot == "postprocess";
+                                        clicked => { root.start-record-hotkey("postprocess"); }
                                     }
                                 }
 

@@ -138,7 +138,10 @@ pub fn apply_settings(app: &AppHandle, settings: Settings) -> Result<(), String>
         || settings.recording_mode != old.recording_mode
         || settings.quick_ask.enabled != old.quick_ask.enabled
         || settings.select_edit_hotkey != old.select_edit_hotkey
-        || settings.select_edit.enabled != old.select_edit.enabled;
+        || settings.select_edit.enabled != old.select_edit.enabled
+        || settings.post_process_hotkey != old.post_process_hotkey
+        || settings.post_process.enabled != old.post_process.enabled
+        || settings.post_process.work_on_hotkey != old.post_process.work_on_hotkey;
     if hotkeys_changed && app.is_hotkey_enabled() {
         if let Err(e) = register_hotkeys(app, &settings) {
             log::error!("Failed to register the new hotkeys: {}", e);
@@ -814,7 +817,20 @@ pub fn register_hotkeys(app: &AppHandle, settings: &Settings) -> Result<(), Stri
     } else {
         Ok(())
     };
-    dictation.and(ask).and(select_edit)
+    // Post-processing has its own hotkey only in the Hotkey mode
+    let post_process = if settings.post_process.enabled && settings.post_process.work_on_hotkey {
+        register_post_process_hotkey(
+            app,
+            &settings.post_process_hotkey,
+            &settings.hotkey,
+            &settings.ask_hotkey,
+            &settings.select_edit_hotkey,
+            settings.recording_mode,
+        )
+    } else {
+        Ok(())
+    };
+    dictation.and(ask).and(select_edit).and(post_process)
 }
 
 /// Listens to `hotkey_str` for dictation: modifiers alone (e.g. Alt) through
@@ -924,6 +940,98 @@ fn register_select_edit_hotkey(
     .map_err(|e| format!("Failed to register the Select&Edit shortcut '{}': {}", normalized, e))?;
 
     log::info!("Select&Edit shortcut registered: {}", normalized);
+    Ok(())
+}
+
+/// Listens to `hotkey_str` for post-processed dictation (Hotkey mode):
+/// modifiers alone through the keyboard hook, a mouse button through the
+/// mouse hook, or a key combination through the global shortcut layer. It
+/// must differ from the other hotkeys.
+fn register_post_process_hotkey(
+    app: &AppHandle,
+    hotkey_str: &str,
+    dictation: &str,
+    ask: &str,
+    select_edit: &str,
+    mode: RecordingMode,
+) -> Result<(), String> {
+    let normalized = keyboard::canonical(hotkey_str);
+    if normalized.is_empty() {
+        return Err("The post-processing hotkey isn't set".to_string());
+    }
+    for (other, name) in [
+        (dictation, "dictation"),
+        (ask, "Quick Ask"),
+        (select_edit, "Select&Edit"),
+    ] {
+        if normalized.eq_ignore_ascii_case(&keyboard::canonical(other)) {
+            return Err(format!("{} is already the {} hotkey", normalized, name));
+        }
+    }
+    let hotkey_keys = HotkeyKeys::parse(&normalized);
+
+    if let Some(modifiers) = modifier_hotkey::Modifiers::parse_alone(&normalized) {
+        use modifier_hotkey::{Signal, Trigger};
+        let trigger = match mode {
+            RecordingMode::PushToTalk => Trigger::Hold,
+            RecordingMode::Toggle => Trigger::OnRelease,
+        };
+        let handle = app.clone();
+        let name = normalized.clone();
+        modifier_hotkey::start(modifier_hotkey::Slot::PostProcess, modifiers, trigger, move |signal| {
+            match (trigger, signal) {
+                (Trigger::Hold, Signal::Pressed) | (Trigger::OnRelease, Signal::Released) => {
+                    on_hotkey(&handle, true, &hotkey_keys, &name, Purpose::PostProcess)
+                }
+                (Trigger::Hold, Signal::Released) => {
+                    on_hotkey(&handle, false, &hotkey_keys, &name, Purpose::PostProcess)
+                }
+                (Trigger::Hold, Signal::Cancelled) => {
+                    log::debug!("Hotkey cancelled: {}", name);
+                    handle.set_ptt_held(false);
+                    cancel_recording(&handle)
+                }
+                _ => {}
+            }
+        })
+        .map_err(|e| format!("Failed to use {} as the post-processing hotkey: {}", normalized, e))?;
+        log::info!(
+            "Post-processing hotkey of modifiers alone registered: {} ({:?})",
+            normalized,
+            mode
+        );
+        return Ok(());
+    }
+
+    if let Some(button) = mouse::MouseButton::parse(&normalized) {
+        let handle = app.clone();
+        mouse::start(mouse::Slot::PostProcess, button, move |pressed| {
+            on_hotkey(
+                &handle,
+                pressed,
+                &hotkey_keys,
+                button.id(),
+                Purpose::PostProcess,
+            )
+        })
+        .map_err(|e| format!("Failed to use {} as the post-processing hotkey: {}", button.id(), e))?;
+        log::info!("Post-processing mouse hotkey registered: {}", button.id());
+        return Ok(());
+    }
+
+    log::info!("Registering the post-processing shortcut: {}", normalized);
+    let handle = app.clone();
+    let name = normalized.clone();
+    hotkey_combo::register(hotkey_combo::Slot::PostProcess, &normalized, move |pressed| {
+        on_hotkey(&handle, pressed, &hotkey_keys, &name, Purpose::PostProcess);
+    })
+    .map_err(|e| {
+        format!(
+            "Failed to register the post-processing shortcut '{}': {}",
+            normalized, e
+        )
+    })?;
+    log::info!("Post-processing shortcut registered: {}", normalized);
     Ok(())
 }
 

@@ -778,68 +778,71 @@ export component SidebarNavButton inherits TouchArea {
     }
 }
 
-export component StatusPill inherits VerticalLayout {
+export component StatusPill inherits Rectangle {
     // "ready" | "recording" | "transcribing" | "error" | "notice" | "paused"
     in property <string> state: "ready";
     in property <string> label;
-    in property <string> detail: "";
 
     property <bool> active: root.state == "recording" || root.state == "transcribing";
 
-    spacing: 0px;
+    height: 32px;
+    border-radius: 8px;
+    background: root.state == "error" ? Theme.accent-subtle : Theme.hover-fill;
+    border-width: 1px;
+    border-color: (root.state == "recording" || root.state == "error")
+        ? Theme.accent-border
+        : root.state == "notice" || root.state == "transcribing" ? Theme.border-strong : Theme.border;
 
-    Rectangle {
-        height: root.state == "error"
-            ? max(32px, status-text.preferred-height + 12px)
-            : 32px;
-        border-radius: 8px;
-        background: root.state == "error" ? Theme.accent-subtle : Theme.hover-fill;
-        border-width: 1px;
-        border-color: (root.state == "recording" || root.state == "error")
-            ? Theme.accent-border
-            : root.state == "notice" || root.state == "transcribing" ? Theme.border-strong : Theme.border;
-
-        // Soft glow: lighter in the middle, fading towards both edges.
-        if root.active: Rectangle {
-            x: 1px;
-            y: 1px;
-            width: max(0px, parent.width - 2px);
-            height: max(0px, parent.height - 2px);
-            border-radius: 7px;
-            background: root.state == "recording"
-                ? @linear-gradient(90deg, transparent 0%, Theme.accent-subtle 18%, Theme.accent-soft 50%, Theme.accent-subtle 82%, transparent 100%)
-                : @linear-gradient(90deg, transparent 0%, Theme.hover-fill 22%, Theme.border 50%, Theme.hover-fill 78%, transparent 100%);
-        }
-
-        status-text := Text {
-            x: 10px;
-            y: root.state == "error" ? (parent.height - self.height) / 2 : 0px;
-            width: max(0px, parent.width - 20px);
-            height: root.state == "error" ? self.preferred-height : parent.height;
-            text: root.label;
-            font-size: 13px;
-            font-weight: 500;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            wrap: root.state == "error" ? word-wrap : no-wrap;
-            max-lines: root.state == "error" ? 4 : 1;
-            color: root.state == "error" ? Theme.accent-light
-                : root.state == "paused" ? Theme.text-muted
-                : root.state == "ready" ? Theme.text-muted
-                : Theme.text-primary;
-            overflow: elide;
-        }
+    // Soft glow: lighter in the middle, fading towards both edges.
+    if root.active: Rectangle {
+        x: 1px;
+        y: 1px;
+        width: max(0px, parent.width - 2px);
+        height: max(0px, parent.height - 2px);
+        border-radius: 7px;
+        background: root.state == "recording"
+            ? @linear-gradient(90deg, transparent 0%, Theme.accent-subtle 18%, Theme.accent-soft 50%, Theme.accent-subtle 82%, transparent 100%)
+            : @linear-gradient(90deg, transparent 0%, Theme.hover-fill 22%, Theme.border 50%, Theme.hover-fill 78%, transparent 100%);
     }
 
-    if root.detail != "": VerticalLayout {
-        padding-top: 6px;
-        padding-left: 2px;
-        padding-right: 2px;
-        Text {
-            text: root.detail;
-            font-size: 12px;
-            color: Theme.text-muted;
-            wrap: word-wrap;
-        }
+    Text {
+        x: 10px;
+        width: max(0px, parent.width - 20px);
+        height: parent.height;
+        text: root.label;
+        font-size: 13px;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        max-lines: 1;
+        color: root.state == "error" ? Theme.accent-light
+            : root.state == "paused" ? Theme.text-muted
+            : root.state == "ready" ? Theme.text-muted
+            : Theme.text-primary;
+        overflow: elide;
+    }
+}
+
+// A long status text (errors, notices, paused hints) shown in a flexible
+// area below the navigation. It has no preferred height of its own and clips
+// its content, so whatever it holds never moves the layout around it.
+export component StatusDetail inherits Rectangle {
+    in property <string> text;
+    in property <bool> error: false;
+    in property <length> text-width;
+
+    clip: true;
+
+    if root.text != "": Text {
+        x: 2px;
+        y: 12px;
+        width: max(0px, root.text-width - 4px);
+        height: self.preferred-height;
+        text: root.text;
+        font-size: 12px;
+        color: root.error ? Theme.accent-light : Theme.text-muted;
+        wrap: word-wrap;
+        max-lines: 12;
+        overflow: elide;
     }
 }

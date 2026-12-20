@@ -112,6 +112,7 @@ enum HotkeySlot {
     Dictation,
     Ask,
     SelectEdit,
+    PostProcess,
     SetupDictation,
 }
 
@@ -121,7 +122,10 @@ impl HotkeySlot {
     }
 
     fn single_modifier(self) -> bool {
-        matches!(self, HotkeySlot::Dictation | HotkeySlot::SetupDictation)
+        matches!(
+            self,
+            HotkeySlot::Dictation | HotkeySlot::PostProcess | HotkeySlot::SetupDictation
+        )
     }
 
     fn prompt_key(self) -> &'static str {
@@ -129,6 +133,7 @@ impl HotkeySlot {
             HotkeySlot::Dictation | HotkeySlot::SetupDictation => "hotkeys.dictationPressKeys",
             HotkeySlot::Ask => "hotkeys.askPressKeys",
             HotkeySlot::SelectEdit => "recording.pressKeys",
+            HotkeySlot::PostProcess => "hotkeys.postPressKeys",
         }
     }
 
@@ -137,14 +142,7 @@ impl HotkeySlot {
             HotkeySlot::Dictation | HotkeySlot::SetupDictation => "hotkeys.dictationPressKeysHint",
             HotkeySlot::Ask => "hotkeys.askPressKeysHint",
             HotkeySlot::SelectEdit => "recording.pressKeysHint",
-        }
-    }
-
-    fn taken_key(self) -> &'static str {
-        match self {
-            HotkeySlot::Dictation | HotkeySlot::SetupDictation => "hotkeys.takenAsk",
-            HotkeySlot::Ask => "hotkeys.takenDictation",
-            HotkeySlot::SelectEdit => "hotkeys.takenSelect",
+            HotkeySlot::PostProcess => "hotkeys.postPressKeysHint",
         }
     }
 
@@ -165,6 +163,13 @@ impl HotkeySlot {
                     settings.select_edit_hotkey.clone()
                 }
             }
+            HotkeySlot::PostProcess => {
+                if settings.post_process_hotkey.is_empty() {
+                    "Ctrl+Alt+P".to_string()
+                } else {
+                    settings.post_process_hotkey.clone()
+                }
+            }
         }
     }
 
@@ -173,25 +178,32 @@ impl HotkeySlot {
             HotkeySlot::Dictation | HotkeySlot::SetupDictation => settings.hotkey = hotkey,
             HotkeySlot::Ask => settings.ask_hotkey = hotkey,
             HotkeySlot::SelectEdit => settings.select_edit_hotkey = hotkey,
+            HotkeySlot::PostProcess => settings.post_process_hotkey = hotkey,
         }
     }
 
-    fn others(self, settings: &Settings) -> Vec<String> {
-        let ask = if settings.ask_hotkey.is_empty() {
-            "Ctrl+Alt".to_string()
-        } else {
-            settings.ask_hotkey.clone()
-        };
-        let select = if settings.select_edit_hotkey.is_empty() {
-            "Ctrl+Shift+E".to_string()
-        } else {
-            settings.select_edit_hotkey.clone()
-        };
+    /// The other hotkeys this one must differ from, with the message naming
+    /// the one it clashes with.
+    fn others(self, settings: &Settings) -> Vec<(HotkeySlot, String)> {
+        let dictation = (HotkeySlot::Dictation, settings.hotkey.clone());
+        let ask = (HotkeySlot::Ask, HotkeySlot::Ask.current(settings));
+        let select = (HotkeySlot::SelectEdit, HotkeySlot::SelectEdit.current(settings));
+        let post = (HotkeySlot::PostProcess, HotkeySlot::PostProcess.current(settings));
         match self {
-            HotkeySlot::Dictation | HotkeySlot::SetupDictation => vec![ask, select],
-            HotkeySlot::Ask => vec![settings.hotkey.clone(), select],
-            HotkeySlot::SelectEdit => vec![settings.hotkey.clone(), ask],
+            HotkeySlot::Dictation | HotkeySlot::SetupDictation => vec![ask, select, post],
+            HotkeySlot::Ask => vec![dictation, select, post],
+            HotkeySlot::SelectEdit => vec![dictation, ask, post],
+            HotkeySlot::PostProcess => vec![dictation, ask, select],
         }
+    }
+}
+
+fn taken_hotkey_key(slot: HotkeySlot) -> &'static str {
+    match slot {
+        HotkeySlot::Dictation | HotkeySlot::SetupDictation => "hotkeys.takenDictation",
+        HotkeySlot::Ask => "hotkeys.takenAsk",
+        HotkeySlot::SelectEdit => "hotkeys.takenSelect",
+        HotkeySlot::PostProcess => "hotkeys.takenPost",
     }
 }
 
@@ -1075,7 +1087,14 @@ impl Controller {
 
     fn render_post_page(&mut self) {
         let s = self.settings.post_process.clone();
-        self.ui.set_post_enabled(s.enabled);
+        let mode = if !s.enabled {
+            0
+        } else if s.work_on_hotkey {
+            2
+        } else {
+            1
+        };
+        self.ui.set_post_mode_index(mode);
         self.ui.set_post_translate(s.translate);
         self.update_translate_languages_ui();
         self.ui
@@ -1202,6 +1221,14 @@ impl Controller {
                     "hotkeys.selectOffHint"
                 },
             ),
+            HotkeySlot::PostProcess => t(
+                &self.lang,
+                if self.settings.post_process.enabled && self.settings.post_process.work_on_hotkey {
+                    "hotkeys.postHint"
+                } else {
+                    "hotkeys.postOffHint"
+                },
+            ),
             HotkeySlot::SetupDictation => t(&self.lang, "setup.hotkeyHint"),
         }
     }
@@ -1213,9 +1240,11 @@ impl Controller {
         let hotkey = format_hotkey(&self.lang, &HotkeySlot::Dictation.current(&self.settings));
         let ask = format_hotkey(&self.lang, &HotkeySlot::Ask.current(&self.settings));
         let select = format_hotkey(&self.lang, &HotkeySlot::SelectEdit.current(&self.settings));
+        let post = format_hotkey(&self.lang, &HotkeySlot::PostProcess.current(&self.settings));
         self.ui.set_hotkey_display(hotkey.into());
         self.ui.set_ask_hotkey_display(ask.into());
         self.ui.set_select_edit_hotkey_display(select.into());
+        self.ui.set_post_process_hotkey_display(post.into());
         self.ui.set_recording_hotkey_slot("".into());
         self.ui.set_dictation_hotkey_hint(self.idle_hint(HotkeySlot::Dictation).into());
         self.ui.set_dictation_hotkey_hint_error(false);
@@ -1224,6 +1253,9 @@ impl Controller {
         self.ui
             .set_select_edit_hotkey_hint(self.idle_hint(HotkeySlot::SelectEdit).into());
         self.ui.set_select_edit_hotkey_hint_error(false);
+        self.ui
+            .set_post_process_hotkey_hint(self.idle_hint(HotkeySlot::PostProcess).into());
+        self.ui.set_post_process_hotkey_hint_error(false);
         self.ui.set_setup_recording_hotkey(false);
         self.ui
             .set_setup_hotkey_hint(self.idle_hint(HotkeySlot::SetupDictation).into());
@@ -1235,6 +1267,7 @@ impl Controller {
             HotkeySlot::Dictation => self.ui.set_hotkey_display(text.into()),
             HotkeySlot::Ask => self.ui.set_ask_hotkey_display(text.into()),
             HotkeySlot::SelectEdit => self.ui.set_select_edit_hotkey_display(text.into()),
+            HotkeySlot::PostProcess => self.ui.set_post_process_hotkey_display(text.into()),
             HotkeySlot::SetupDictation => self.ui.set_hotkey_display(text.into()),
         }
     }
@@ -1244,6 +1277,7 @@ impl Controller {
             HotkeySlot::Dictation => self.ui.set_dictation_hotkey_hint(text.into()),
             HotkeySlot::Ask => self.ui.set_ask_hotkey_hint(text.into()),
             HotkeySlot::SelectEdit => self.ui.set_select_edit_hotkey_hint(text.into()),
+            HotkeySlot::PostProcess => self.ui.set_post_process_hotkey_hint(text.into()),
             HotkeySlot::SetupDictation => self.ui.set_setup_hotkey_hint(text.into()),
         }
     }
@@ -1265,6 +1299,7 @@ impl Controller {
             HotkeySlot::Dictation => self.ui.set_recording_hotkey_slot("dictation".into()),
             HotkeySlot::Ask => self.ui.set_recording_hotkey_slot("ask".into()),
             HotkeySlot::SelectEdit => self.ui.set_recording_hotkey_slot("selectedit".into()),
+            HotkeySlot::PostProcess => self.ui.set_recording_hotkey_slot("postprocess".into()),
             HotkeySlot::SetupDictation => self.ui.set_setup_recording_hotkey(true),
         }
         let prompt = t(&self.lang, slot.prompt_key());
@@ -1275,6 +1310,7 @@ impl Controller {
             HotkeySlot::Dictation => self.ui.set_dictation_hotkey_hint_error(false),
             HotkeySlot::Ask => self.ui.set_ask_hotkey_hint_error(false),
             HotkeySlot::SelectEdit => self.ui.set_select_edit_hotkey_hint_error(false),
+            HotkeySlot::PostProcess => self.ui.set_post_process_hotkey_hint_error(false),
             HotkeySlot::SetupDictation => self.ui.set_setup_hotkey_hint_error(false),
         }
         self.install_capture_hook();
@@ -1310,6 +1346,9 @@ impl Controller {
     }
 
     fn hotkey_problem(&self, slot: HotkeySlot, hotkey: &str) -> Option<String> {
+        if slot.single_modifier() && hotkey.trim().eq_ignore_ascii_case("Super") {
+            return Some(t(&self.lang, "recording.winAlone"));
+        }
         if !slot.modifiers_alone()
             && hotkey
                 .split('+')
@@ -1317,12 +1356,12 @@ impl Controller {
         {
             return Some(t(&self.lang, "hotkeys.needKey"));
         }
-        if slot
+        if let Some((other, _)) = slot
             .others(&self.settings)
-            .iter()
-            .any(|other| hotkey.eq_ignore_ascii_case(&other))
+            .into_iter()
+            .find(|(_, other)| hotkey.eq_ignore_ascii_case(other))
         {
-            return Some(t(&self.lang, slot.taken_key()));
+            return Some(t(&self.lang, taken_hotkey_key(other)));
         }
         None
     }
@@ -2000,31 +2039,37 @@ impl Controller {
 
     // ── Status, updates, logs ──────────────────────────────
 
-    fn render_status(&self) {
-        let (state, label, detail) = match &self.status {
-            StatusView::Ready => ("ready", t(&self.lang, "status.ready"), String::new()),
+    /// The sidebar status as (state, short pill label, optional detail).
+    /// The pill stays one line high; long texts only go into the detail.
+    fn status_parts(lang: &str, status: &StatusView) -> (&'static str, String, String) {
+        match status {
+            StatusView::Ready => ("ready", t(lang, "status.ready"), String::new()),
             StatusView::Recording => (
                 "recording",
-                t(&self.lang, "status.recording"),
+                t(lang, "status.recording"),
                 String::new(),
             ),
             StatusView::Transcribing => (
                 "transcribing",
-                t(&self.lang, "status.transcribing"),
+                t(lang, "status.transcribing"),
                 String::new(),
             ),
-            StatusView::Error(error) => ("error", error.clone(), String::new()),
+            StatusView::Error(error) => ("error", t(lang, "status.error"), error.clone()),
             StatusView::Paused => (
                 "paused",
-                t(&self.lang, "status.hotkeyOff"),
-                t(&self.lang, "status.hotkeyOffHint"),
+                t(lang, "status.hotkeyOff"),
+                t(lang, "status.hotkeyOffHint"),
             ),
             StatusView::Notice { engine, error } => (
                 "notice",
-                t(&self.lang, "status.fallback"),
-                tf(&self.lang, "status.fallbackDetail", &[("engine", engine), ("error", error)]),
+                t(lang, "status.fallback"),
+                tf(lang, "status.fallbackDetail", &[("engine", engine), ("error", error)]),
             ),
-        };
+        }
+    }
+
+    fn render_status(&self) {
+        let (state, label, detail) = Self::status_parts(&self.lang, &self.status);
         self.ui.set_status_state(state.into());
         self.ui.set_status_label(label.into());
         self.ui.set_status_detail(detail.into());
@@ -3853,10 +3898,13 @@ impl Controller {
         self.save_quietly();
     }
 
-    fn on_post_enabled_toggled(&mut self, value: bool) {
-        self.settings.post_process.enabled = value;
-        self.ui.set_post_enabled(value);
+    fn on_post_mode_changed(&mut self, index: i32) {
+        self.settings.post_process.enabled = index != 0;
+        self.settings.post_process.work_on_hotkey = index == 2;
+        self.ui.set_post_mode_index(index);
         self.save_quietly();
+        // The hotkey's hint depends on whether it is in use now
+        self.render_hotkeys_idle();
     }
 
     fn on_post_translate_toggled(&mut self, value: bool) {
@@ -4204,8 +4252,8 @@ pub fn bind_callbacks(ui: &ui::MainWindow) {
     });
 
     // Post-processing
-    ui.on_post_enabled_toggled(move |value| {
-        super::post(move |ctrl| ctrl.on_post_enabled_toggled(value));
+    ui.on_post_mode_changed(move |index| {
+        super::post(move |ctrl| ctrl.on_post_mode_changed(index));
     });
     ui.on_post_translate_toggled(move |value| {
         super::post(move |ctrl| ctrl.on_post_translate_toggled(value));
@@ -4416,6 +4464,7 @@ pub fn bind_callbacks(ui: &ui::MainWindow) {
                 "dictation" => Some(HotkeySlot::Dictation),
                 "ask" => Some(HotkeySlot::Ask),
                 "selectedit" => Some(HotkeySlot::SelectEdit),
+                "postprocess" => Some(HotkeySlot::PostProcess),
                 _ => None,
             };
             if let Some(target) = target {
@@ -4548,6 +4597,33 @@ mod tests {
         })
         .join()
         .expect("controller test thread");
+    }
+
+    #[test]
+    fn controller_status_pill_stays_short_and_details_hold_the_message() {
+        // The pill label is always short; the full text goes to the detail
+        let error = "Groq API key not set. Add it in the API keys section.";
+        let (state, label, detail) =
+            Controller::status_parts("en", &StatusView::Error(error.to_string()));
+        assert_eq!(state, "error");
+        assert_eq!(label, t("en", "status.error"));
+        assert_eq!(detail, error);
+
+        let (state, label, detail) = Controller::status_parts(
+            "en",
+            &StatusView::Notice {
+                engine: "Groq".to_string(),
+                error: error.to_string(),
+            },
+        );
+        assert_eq!(state, "notice");
+        assert_eq!(label, t("en", "status.fallback"));
+        assert!(detail.contains("Groq") && detail.contains(error));
+
+        let (state, label, detail) = Controller::status_parts("ru", &StatusView::Paused);
+        assert_eq!(state, "paused");
+        assert_eq!(label, t("ru", "status.hotkeyOff"));
+        assert_eq!(detail, t("ru", "status.hotkeyOffHint"));
     }
 
     #[test]
