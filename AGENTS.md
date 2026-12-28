@@ -1,335 +1,362 @@
 # AGENTS.md — Typr
 
-Typr is a **desktop dictation app** built with [Tauri 2](https://tauri.app/) (Rust backend) and vanilla TypeScript frontend. It records audio via a global hotkey, transcribes it locally with [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) or in the cloud with Groq, AssemblyAI or Polza.AI, optionally polishes the text with a language model (and translates it into a chosen language), and auto-pastes the result into the active window. With text selected, the same hotkey asks a language model about it instead (**quick ask**): the recording indicator unfolds into a small window with the question and the answer. Select&Edit is the other selection feature: its own hotkey records an instruction about the selected text, a language model rewrites the selection the way it asks and the result replaces it, in place; every request stands alone, with no conversation. A hotkey of its own opens that window empty, to ask about anything; while it is open the dictation hotkey asks follow-ups, and its pencil opens a text field to type questions in (dictation then goes into the field). Each service's API key is set once, in Settings → API keys. The interface is in English and Russian.
+Typr (v4.1.1) is a **native Windows desktop dictation app** written in **Rust** with a **Slint `=1.19.1` software-rendered UI** and native Win32 windows — there is **no Tauri, no Node.js/Vite/TypeScript, and no WebView** (the crate directory is still named `src-tauri/` for historical reasons).
+
+It records audio via a global hotkey, transcribes it locally with [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (loaded dynamically via `libloading`) or in the cloud with Groq, AssemblyAI or Polza.AI, optionally runs LLM post-processing (in **Off / Always / Hotkey** modes, with optional translation into 16 languages), and auto-pastes into the active window. With text selected, the dictation hotkey asks a language model about it instead (**Quick Ask**): the recording indicator unfolds into a small layered popup with streamed Markdown answers, optional Exa web search, Reasoning controls, and a typeable text field. A separate hotkey opens Quick Ask empty; while open, the dictation hotkey asks follow-ups (or dictates into the open text field). **Select&Edit** uses its own hotkey to rewrite the selected text in place from a standalone spoken instruction (no conversation history). Each service's API key is stored once in Settings → API keys. The UI is in English and Russian.
 
 ---
 
 ## Architecture
 
-```
+```text
 typr/
-├── src/                        # TypeScript frontend (Vite)
-│   ├── main.ts                 # Main UI logic, settings form, the Settings window, hotkey binding
-│   ├── setup.ts                # First-run setup wizard over the whole window
-│   ├── i18n.ts                 # English/Russian UI strings, t(), data-i18n attributes, recognition language names, hotkey names
-│   ├── apikeys.ts              # Settings → API keys: one key per service, read by the model lists
-│   ├── hotkeys.ts              # Settings → Hotkeys: recording the dictation, quick ask and Select&Edit hotkeys (the dictation one may be a single modifier; the setup records it too)
-│   ├── dropdown.ts             # App-styled dropdowns over hidden native <select>s
-│   ├── segmented.ts            # Segmented controls: the light thumb springs between segments and can be dragged
-│   ├── postprocess.ts          # Post-processing section: switch, translation and its language (flags), styles; provider and model through modelpicker.ts
-│   ├── modelpicker.ts          # Provider, API key and model list with search, shared by Post-processing, Quick ask and Select&Edit
-│   ├── quickask.ts             # Quick ask section: its switch, the model that answers, web search, Reasoning
-│   ├── selectedit.ts           # Select&Edit section: its switch, the model that rewrites the selection, NoThink
-│   ├── history.ts              # History section: dictations by day, audio playback, both texts, copying, deleting, file upload with WAV conversion, post-processing
-│   ├── icons.ts, icons/        # Lucide icons (SVG files bundled, ISC license): `<i data-icon>` placeholders, icon()
-│   ├── flags/                  # Twemoji flags of the translation languages (SVG files unchanged, CC-BY 4.0)
-│   ├── local.ts                # Engine → Local: models, acceleration, unloading, a note when the runtime is missing
-│   ├── overlay.html            # Mic indicator overlay (WebView fallback for non-Windows)
-│   ├── fonts/                  # Inter and Source Serif 4 bundled (woff2 split by script, fonts.css, OFL licenses)
-│   └── style.css               # Global styles
-├── src-tauri/                  # Rust backend (Tauri)
-│   └── src/
-│       ├── lib.rs              # Declares the modules (crate `typr_lib`, used by main.rs and tests/)
-│       ├── main.rs             # App entry: Tauri builder, commands, AppState, tray, hotkey, applying settings
-│       ├── recorder.rs         # Orchestrates recording → transcription → paste flow, local fallback, uploaded files
-│       ├── audio.rs            # Low-level audio capture (cpal), WAV/FLAC packing in memory
-│       ├── transcribe_groq.rs  # Groq Whisper API client
-│       ├── transcribe_polza.rs # Polza.AI client (JSON body, base64 data URL)
-│       ├── transcribe_assemblyai.rs # AssemblyAI client (upload → transcript job → poll)
-│       ├── transcribe_local.rs # Local engine entry: in-memory samples → local::LocalEngine
-│       ├── local/              # Local recognition with transcribe.cpp
-│       │   ├── mod.rs          # LocalEngine: runtime + model in memory, preload, unload timer, downloads, status
-│       │   ├── catalog.rs      # Models and the runtime with pinned URLs, sizes, SHA-256
-│       │   ├── hardware.rs     # GPUs from the registry, whether Vulkan is available
-│       │   ├── download.rs     # Resumable, cancellable, verified downloads
-│       │   ├── runtime.rs      # Files on disk, unpacking and checking the runtime
-│       │   ├── worker.rs       # The recognition process (`typr --local-recognition`) and Typr's side of it
-│       │   └── ffi.rs          # transcribe.dll loaded at run time (C API of v0.2.4)
-│       ├── keyboard.rs         # Hotkey must be pressed on its own (GetAsyncKeyState check)
-│       ├── escape_key.rs       # Escape in the middle of a recording throws it away (own hook while it runs)
-│       ├── mouse.rs            # A mouse button (middle, back, forward) as a hotkey, low-level mouse hook (dictation, quick ask and Select&Edit slots)
-│       ├── modifier_hotkey.rs  # Modifiers alone (Ctrl, Ctrl+Alt) as the dictation and quick ask hotkeys, low-level keyboard hook
-│       ├── fullscreen.rs       # Whether a window covers a whole screen: the hotkeys stand down then
-│       ├── i18n.rs             # System language detection, tray menu strings
-│       ├── net.rs              # One shared HTTP client (timeouts, kept-alive connections, warm-up) + response/error helpers
-│       ├── autostart.rs        # Start with Windows (HKCU Run value, `--autostart`)
-│       ├── updates.rs          # Latest GitHub release vs this version
-│       ├── links.rs            # Opens allowed web pages in the browser
-│       ├── logger.rs           # `log` backend feeding Settings → Developer
-│       ├── overlay.rs          # Recording indicator that slides in while dictating (native layered window on Windows)
-│       ├── sounds.rs           # Short cues when a recording starts, ends or is cancelled (WAVs embedded, PlaySound)
-│       ├── cleanup.rs          # Tidies the transcript: whitespace, capitals at sentence starts, final punctuation
-│       ├── paste.rs            # Pastes via the clipboard (Ctrl+V), then restores the previous content
-│       ├── postprocess.rs      # LLM post-processing: model lists, Gemini / OpenAI-compatible calls, prompts (style, translation)
-│       ├── translate.rs        # Translation languages: names, whether a text is surely in one already
-│       ├── selection.rs        # Reads the selected text of the window in front (verified synthetic copy, clipboard restored)
-│       ├── history.rs          # History entries and their recordings: both texts, uploaded files, playback files and trimming
-│       ├── ask/                # Quick ask
-│       │   ├── mod.rs          # Question or dictation, the empty window, the conversation, the answer streamed to the window
-│       │   ├── stream.rs       # Streaming chat: Gemini `streamGenerateContent` / OpenAI-compatible SSE, the web_search tool, <think> filter
-│       │   ├── search.rs       # Exa web search for the web_search tool
-│       │   ├── window.rs       # The window's place over the indicator, its commands and events (the interface to native/)
-│       │   └── native/         # The window itself, drawn with Slint (Windows)
-│       │       ├── mod.rs      # Its thread: start, send commands
-│       │       ├── platform.rs # Slint on a native layered window: software renderer into the window's bitmap, input, message loop
-│       │       ├── view.rs     # What the window shows and how it behaves: unfolding, questions and answers, copying, the text field, strings (en/ru)
-│       │       ├── markdown.rs # Markdown → blocks and Slint's styled text (never read as HTML)
-│       │       └── demo.rs     # `--ask-demo`, `--ask-bench`: the window on its own, and its measurements
-│       ├── settings.rs         # Settings struct, load/save from config.json
-│   ├── ui/ask.slint            # The window's markup and animations
-│   ├── sounds/                 # start.wav, stop.wav and cancel.wav from hex (MIT), embedded into the exe
-│   ├── tests/
-│   │   └── local_recognition.rs # `--ignored` test: transcribes a WAV on the real GPU and CPU through the child process
-│   ├── capabilities/
-│   │   └── default.json        # Tauri permissions for the main window (dragging, minimize, close, global shortcut)
-│   └── windows-app-manifest.xml # Common Controls v6, embedded by build.rs
 ├── .github/workflows/
-│   └── build.yml               # CI: MSI installer + portable exe in one zip, on tag push or manual trigger
-├── index.html                  # Main window HTML shell
-├── package.json                # npm scripts: dev, build, preview, tauri
-├── tsconfig.json               # Strict TypeScript config (tsc)
-├── vite.config.ts              # Vite config
-└── src-tauri/tauri.conf.json   # Tauri app config (window, bundle, CSP)
+│   └── build.yml               # CI (windows-latest): release build, WiX MSI + portable exe, artifact & tag release
+├── assets/                     # README copies of logo.svg and slint-logo.png + EN/RU screenshots
+├── docs/
+│   └── polza-ai-reference.md   # Polza.AI API reference (Russian)
+├── README.md, README.ru.md     # Bilingual user docs (keep in step on feature/version changes)
+├── LICENSE                     # MIT
+└── src-tauri/                  # Rust crate `typr` (bin) / `typr_lib` (rlib); no Tauri dependency
+    ├── Cargo.toml              # v4.1.1, Slint =1.19.1 exact pins, dev opt-level overrides
+    ├── Cargo.lock              # Locked dependencies (--locked in CI)
+    ├── build.rs                # Embeds Common Controls v6 manifest (MSVC), watches ui/, compiles ask.slint & main.slint
+    ├── windows-app-manifest.xml # Common Controls v6 manifest (required for TaskDialog APIs / tests)
+    ├── wix/Typr.wxs            # WiX Toolset MSI installer definition (per-machine ProgramFiles64\Typr)
+    ├── icons/                  # App icon set (icon.ico embedded by tray.rs & used by WiX)
+    ├── sounds/                 # start.wav, stop.wav, cancel.wav (from hex, MIT), embedded via include_bytes!
+    ├── tests/
+    │   └── local_recognition.rs # --ignored integration test: real GPU/CPU transcription via worker child
+    ├── ui/                     # All Slint markup and bundled UI assets (watched recursively by build.rs)
+    │   ├── main.slint          # Root MainWindow: embeds 6 TTFs, composes sidebar, 6 pages, overlays, window controls
+    │   ├── ask.slint           # AskWindow: dot-to-card morph, Markdown blocks, spring height, text field, inline Lucide Icons
+    │   ├── components/
+    │   │   ├── theme.slint     # Charcoal/orange Theme tokens, Wave, OutlinedBox, Card, PageHeader, GroupTitle, PrefRow, WidePrefRow
+    │   │   ├── i18n.slint      # Global Strings (178 in-out properties, English defaults)
+    │   │   ├── widgets.slint   # Shared structs & controls (ToggleSwitch, SegmentedControl, DropdownBox, StatusPill, StatusDetail, ...)
+    │   │   ├── dropdown_popup.slint # Window-level floating popup (auto-flip, max 240 px, optional hint, check icon)
+    │   │   └── model_picker.slint   # Reusable ModelPickerCard (Polza sub-provider, refresh, search, list) & NoThinkCard
+    │   ├── pages/
+    │   │   ├── basics.slint    # Microphone, indicator, sounds, Save chat, fullscreen apps, update check/download
+    │   │   ├── engine.slint    # 4-way engine selector, Local models/backend/unload, cloud settings, recognition language, fallback
+    │   │   ├── postprocess.slint # Off/Always/Hotkey mode, translation + 16-flag grid, model picker, style, NoThinkCard, appendSpace
+    │   │   ├── quick_ask.slint # Enable + hotkey badge, model picker, 5-mode Reasoning + inline custom edit, web search, 3-step guide
+    │   │   ├── select_edit.slint # Enable + hotkey badge, model picker, NoThinkCard, 3-step guide
+    │   │   └── history.slint   # Open folder, limit dropdown, upload, day-grouped cards, HistoryAudioRow, redo PP, delete
+    │   ├── overlays/
+    │   │   ├── settings.slint  # Centered modal (max 600×480): General (+ Slint attribution), API keys, Hotkeys (4 slots), Developer logs
+    │   │   └── setup.slint     # Full-window 4-step first-run wizard (Language, Engine, Configure, Done)
+    │   ├── icons/              # 23 Lucide v1.48.0 SVGs (17 used in .slint, 6 unused) + LICENSE (ISC + Feather MIT)
+    │   ├── flags/              # 16 Twemoji v16.0.1 flag SVGs + LICENSE (CC-BY 4.0)
+    │   ├── fonts/              # 6 TTFs: Inter (Reg/Med/SemiBold), JetBrainsMono (Reg/Bold), SourceSerif4-Regular + OFL-*.txt
+    │   └── assets/             # logo.svg, slint-logo.png (SHA-256 identical to root assets/)
+    └── src/
+        ├── lib.rs              # Declares the 36 modules of `typr_lib`
+        ├── main.rs             # Slim entry: worker/demo CLI dispatch, single-instance lock, startup sequence, park loop
+        ├── app.rs              # AppHandle/WeakAppHandle state, AppEvent pub-sub (12 variants), UpdateDownload, Tokio runtime (`typr-async`)
+        ├── app_ops.rs          # Orchestration hub: tray, apply_settings, 4-slot hotkeys, recording, updates, models, NoThink, History ops/uploads
+        ├── single_instance.rs  # Windows named mutex + HWND_MESSAGE IPC window to focus running instance
+        ├── tray.rs             # Native Win32 tray icon (`icon.ico`), TaskbarCreated recovery, DPI-aware menu, action thread
+        ├── recorder.rs         # RecordingState machine, Purpose::{Dictation, PostProcess, SelectEdit}, fallback, file transcription
+        ├── audio.rs            # cpal capture in memory, mono/resample, WAV/FLAC encoding, hound/symphonia decode → 16 kHz mono WAV
+        ├── transcribe_groq.rs  # Groq Whisper multipart FLAC client
+        ├── transcribe_polza.rs # Polza.AI JSON base64-data-URL WAV client (provider.only, 14 MiB data URL cap)
+        ├── transcribe_assemblyai.rs # AssemblyAI 3-step FLAC client (upload → job → 400 ms poll, 180 s total)
+        ├── transcribe_local.rs # Adapter from in-memory samples to local::LocalEngine
+        ├── local/
+        │   ├── mod.rs          # LocalEngine: single child worker, preload, unload timer, GPU crash fallback, verified downloads
+        │   ├── catalog.rs      # Pinned transcribe.cpp v0.2.4 runtime, header hash, Backend enum, 4 Q8_0 GGUF models with SHA-256
+        │   ├── hardware.rs     # Registry PCI display-adapter enumeration + vulkan-1.dll check
+        │   ├── download.rs     # Resumable, cancellable, SHA-256/size-verified HTTP downloader (own reqwest::Client)
+        │   ├── runtime.rs      # %LOCALAPPDATA%\com.typr.app\local layout, safe tar.gz unpack, contract.json check, staged install
+        │   ├── worker.rs       # `--local-recognition` child process + framed stdin/stdout IPC (u32 len + JSON / f32 samples)
+        │   └── ffi.rs          # Runtime libloading of transcribe.dll (v0.2.4 C ABI, version & struct-size checks)
+        ├── settings.rs         # config.json structs, string_enum!, defaults, 4 migrations, masked summary/diff logging
+        ├── cleanup.rs          # Whitespace, sentence capitalization, final punctuation, abbreviation/ellipsis guards, `<unk>` quotes
+        ├── paste.rs            # Clipboard save/restore with exclude_from_monitoring(), enigo VK_V Ctrl+V (macOS osascript), focus helpers
+        ├── postprocess.rs      # Model listing (Gemini/Mistral/Groq/Polza), layered PP/translation & standalone Select&Edit calls
+        ├── translate.rs        # English names and conservative script/letter/word check for 16 TranslationLanguages
+        ├── selection.rs        # Windows synthetic Ctrl+C / Ctrl+Insert copy, clipboard seq counter, terminal/line/Excel guards, 10k cap
+        ├── history.rs          # history.json + history-audio/ (TR-/IM- random-tagged files), limits 0/5/10/20, 1 s watcher thread
+        ├── keyboard.rs         # Hotkey canonicalization, ShortcutSpec validation, GetAsyncKeyState extra-key check
+        ├── hotkey_combo.rs     # Win32 RegisterHotKey (MOD_NOREPEAT) on HWND_MESSAGE for 4 slots, 10 ms release timer
+        ├── modifier_hotkey.rs  # On-demand WH_KEYBOARD_LL hook for modifier-only hotkeys (4 slots, Hold/OnRelease, hides lone LAlt)
+        ├── mouse.rs            # On-demand WH_MOUSE_LL hook for MouseMiddle/Back/Forward (4 slots)
+        ├── escape_key.rs       # Recording-only WH_KEYBOARD_LL hook: swallows Escape, notifies modifier_hotkey, cancels recording
+        ├── fullscreen.rs       # EnumWindows full-monitor coverage check (excludes taskbar, desktop, cloaked, tool windows, own PID)
+        ├── i18n.rs             # System locale → "ru"/"en" (sys-locale) + tray menu strings
+        ├── ui_text.rs          # Generated sorted EN/RU lookup tables (312 keys each), binary-search t() and tf()
+        ├── net.rs              # Shared reqwest::Client (15 s connect, 120 s timeout/idle), HEAD warm_up, error helpers
+        ├── autostart.rs        # HKCU\...\Run "Typr" entry with --autostart (refresh() is release-only)
+        ├── updates.rs          # GitHub releases/latest check, MSI download/verify (%TEMP%\typr-update), PowerShell installer handoff
+        ├── links.rs            # Allow-listed browser opener (5 prefixes) + http(s)-only open_web_page for Quick Ask links
+        ├── logger.rs           # Global `log` backend: console mirror, 5,000-entry gated ring buffer, recursion guard, AppEvent::LogEntry
+        ├── overlay.rs          # Native Windows SDF layered recording indicator (no-op on non-Windows)
+        ├── sounds.rs           # Embedded Start/Stop/Cancel WAV cues scaled once to 30% volume, PlaySoundW async
+        ├── native_slint.rs     # Shared Win32/Slint software-renderer primitives (Bgra, DIB Surface, KeyTracker, WaitableTimer, clipboard)
+        ├── main_window/
+        │   ├── mod.rs          # `typr-main-window` thread host (open_shell/close_shell/is_open/post), includes $OUT_DIR/main_ui.rs
+        │   ├── platform.rs     # Frameless resizable Win32 window (BitBlt, DWM dark/round/#31302e border, DPI v2, drag, drop, CaptureHook)
+        │   ├── controller.rs   # Main window state/event controller (all 6 pages, Settings, Setup, 4-slot recorder, debounced saves)
+        │   ├── strings.rs      # Pushes `lang` + 177 ui_text::t values (178 setters) into Slint's Strings global
+        │   ├── audio_player.rs # Native cpal History player (F32/I16/U16, decode + resample, lock-free atomic seek/generation)
+        │   └── file_dialog.rs  # Native Win32 GetOpenFileNameW audio picker (STA COM guard, EN/RU filters)
+        └── ask/
+            ├── mod.rs          # Quick Ask lifecycle, claim/ask/submit/toggle/fold/new_chat/save_chat_changed/close, 24-msg cap, 3 searches
+            ├── search.rs       # Exa POST /search client (type: "auto", 5 results, 1,500-char highlights) + formatter
+            ├── stream.rs       # Gemini SSE / OpenAI-compatible streaming, <think> filter, web_search tool exchange, test_no_think
+            ├── window.rs       # Geometry over indicator, Layout/DisplayMessage/Recording/Command/Event/Stats, reveal handshake
+            └── native/
+                ├── mod.rs      # Persistent `typr-ask-window` thread (lazy start, sleeps when closed), slint::include_modules!()
+                ├── platform.rs # Topmost non-activating layered window (UpdateLayeredWindowIndirect, DwmFlush, 30 ms hit poll, take/release keyboard)
+                ├── view.rs     # Quick Ask view controller (own EN/RU Strings, system fonts, timers, incremental Markdown, copy/links/dictation)
+                ├── markdown.rs # Incremental HTML-safe Markdown parser + transmute into slint::StyledText (verified by unit test)
+                └── demo.rs     # `--ask-demo`, `--ask-bench`, `--ask-child` standalone runner with PNG snapshots
 ```
 
 ---
 
-## Key Modules
+## Core Runtime & Startup
+
+### `main.rs` startup order
+1. If `args[1] == "--local-recognition"` → `local::worker::run()` and exit immediately (before logger/mutex).
+2. On Windows, if `args[1]` is `--ask-demo`, `--ask-bench`, or `--ask-child` → run `ask::native::demo::*` and return.
+3. `logger::init()`.
+4. `single_instance::acquire(app_ops::on_second_instance)` — exit if `Secondary`.
+5. `app_ops::config_dir()` (`TYPR_CONFIG_DIR` in debug builds, else `dirs::config_dir()/com.typr.app`), `Settings::load`, `logger::set_enabled(developer_mode)`.
+6. Detect `--autostart` (`autostart::ARG`).
+7. Create `AppHandle` (`app.rs`) with `LocalEngine::new(LocalPaths::new(LocalPaths::default_root()))`.
+8. `set_global_app`, `install_event_bridge` (keeps tray synced for process lifetime via `std::mem::forget`), `logger::attach_app`, `local_engine().attach`.
+9. `history::init` + `history::watch_files`.
+10. `local_engine().remove_retired_model()` (if `true`, starts downloading `catalog::DEFAULT_MODEL`, i.e., `parakeet-ultra`).
+11. `local_engine().restore_runtime()`.
+12. `app_ops::log_environment`.
+13. `autostart::refresh()` (release builds only).
+14. `sounds::set_enabled(settings.sounds)`.
+15. `ask::read_settings_with(|core| core.settings())`.
+16. `app_ops::start_tray`.
+17. `overlay::create()` + `app_ops::sync_overlay`.
+18. `app_ops::register_hotkeys`.
+19. `app_ops::show_main_window()` unless `autostarted && setup_done`.
+20. `app_ops::start_update_checks` (`15 s` delay, then every `12 h`).
+21. Debug builds only: if `TYPR_ASK_PREVIEW` is non-empty (`!q.trim().is_empty()`), sleeps 4 s and calls `ask::preview`.
+22. Infinite `std::thread::park_timeout(3600 s)` loop; every subsystem runs on its own thread.
+
+### `app.rs` & `app_ops.rs`
+- `app.rs` replaces the old Tauri `AppState` and event bus: `AppHandle` wraps `Arc<AppInner>` (13 fields: `settings`, `config_dir`, `recorder`, `local_engine`, `ptt_held`, `hotkey_enabled`, `hotkeys_paused`, `last_dictation`, `update`, `update_download`, `update_busy`, `listeners`, `next_listener`). `WeakAppHandle` avoids reference cycles in globals (`logger`, `LocalEngine`).
+- `AppEvent` has 12 variants: `RecordingState`, `RecordingError`, `TranscriptionFallback`, `HotkeyEnabled`, `EngineChanged`, `UpdateAvailable`, `UpdateDownload`, `HistoryChanged`, `LocalDownload`, `LocalChanged`, `LogEntry`, `TrayChanged`.
+- Shared multi-threaded Tokio runtime (`typr-async`) via `app::runtime()`, `app::spawn()`, and `app::spawn_blocking()` so sync Win32 hooks, timers, and UI callbacks can launch async work.
+- `app_ops::apply_settings(app, settings)` is the single path for all settings updates (UI or tray): checks `hotkeys_changed` (`hotkey`, `ask_hotkey`, `recording_mode`, `quick_ask.enabled`, `select_edit_hotkey`, `select_edit.enabled`, `post_process_hotkey`, `post_process.enabled`, `post_process.work_on_hotkey`), re-registers (rolling back hotkeys only on `register_hotkeys` failure, not `settings.save()` failure), saves `config.json`, toggles logger, logs masked diff (`describe_changes`), updates history limit, notifies `LocalEngine`, updates sounds/overlay/tray, notifies `ask::save_chat_changed`, closes Quick Ask if disabled, and triggers immediate update check when `checkUpdates` flips on.
+
+---
+
+## Key Modules & Invariants
 
 ### `recorder.rs` — Central orchestrator
-Manages the `RecordingState` state machine (`Ready → Recording → Transcribing → Ready`). On toggle:
-1. Starts audio capture via `AudioRecorder`
-2. Packs the samples in memory for a cloud engine (FLAC for Groq and AssemblyAI, WAV for Polza); nothing is written to disk
-3. Calls the configured transcription engine
-   (the local engine takes the samples straight to transcribe.cpp). A recording shorter than 0.3 s or of pure silence fails with an error before anything is sent (accidental taps; Whisper hallucinates on them). If a cloud engine fails for any reason, `fallbackLocal` is on and a local model is downloaded, the local model transcribes the recording instead (`transcription-fallback` event); the next dictation tries the cloud again
-4. Runs `cleanup_text()` on the result
-5. A Select&Edit recording (`recorder::Purpose::SelectEdit`, started by its own hotkey) is its own path: the selection read meanwhile (`selection::take`, up to 1.5 s) and the instruction go to `postprocess::edit_selection()`, and the reply is pasted over the selection (Ctrl+V replaces it in editors). The instruction is post-processed first when `postProcessAssistants` is on (`recorder::for_assistant`: the Post-processing style, never translated; a failure leaves the text as transcribed). No quick ask, no translation, no `appendSpace`, no History, and no memory: every recording is a fresh request. Without a selection the recording fails with an error (terminals give no selection, like quick ask)
-6. If quick ask claims the recording (`ask::claim`: something was selected, or its window is open), the text is a question: it goes through `recorder::for_assistant` (the Post-processing style when `postProcessAssistants` is on, never translated), `ask::ask` answers it and nothing is pasted (`Outcome::Asked`); otherwise:
-7. If translation is on and the text isn't surely in its language already (`translate::is_written_in`), it is to be translated. If post-processing is on or there is a translation to do, `postprocess::process()` rewrites the text (the style only with post-processing on, the translation only when needed): a dictation already in the target language goes to the model only for post-processing, or not at all. On failure the transcribed text is pasted anyway and the error is reported afterwards
-8. Adds the dictation to History (both texts, the model, the recording as WAV) while the limit is above 0 (Off keeps it out entirely)
-9. With `appendSpace` a space is appended, then `paste_text()` injects into the active window
-10. `recording-state` events are emitted at every transition (Recording when the capture starts, Transcribing when it ends, Ready after the paste — or the error) and the overlay follows them (the indicator slides in for Recording/Transcribing and back out on Ready)
+State machine: `Ready → Recording → Transcribing → Ready` (errors always return `Ready` and emit `AppEvent::RecordingError` via `notify_error`).
+- `Purpose` has **3** variants: `Dictation` (default), `PostProcess` (never claimed by Quick Ask; always sends to post-processing model), `SelectEdit`.
+- Audio is packed in memory: FLAC for Groq/AssemblyAI, WAV for Polza, raw f32 samples for Local. Recordings `< 0.3 s` (`MIN_RECORDING_SECS`) or with `peak <= 0.0` fail before sending.
+- Cloud failure + `fallbackLocal` + downloaded local model retries locally (`AppEvent::TranscriptionFallback`).
+- Runs `cleanup::cleanup_text()`.
+- `Purpose::SelectEdit`: waits up to `1500 ms` (`SELECTION_WAIT`) for `selection::take`, optionally runs `for_assistant` (Post-processing style only when `postProcessAssistants && postProcess.enabled`, never translated), calls `postprocess::edit_selection`, replaces selection via `paste::paste_text`. No Quick Ask, no translation, no `appendSpace`, no History, no conversation memory. (Note: `app_ops::finish_recording` still updates `LastDictation` with `Outcome::Pasted(edited)`.)
+- `Purpose::Dictation`: if `ask::claim` claims it (selection present, window open, or text field open), runs `for_assistant` and calls `ask::ask` (`Outcome::Asked`, nothing pasted).
+- Post-processing / translation step (`recorder.rs:345-374`): `sends_to_model = config.automatic() || purpose == Purpose::PostProcess`, where `config.automatic()` is `enabled && !work_on_hotkey`. If `sends_to_model && config.translate`, checks `translate::is_written_in`; if not surely already in target language, passes `Some(translate_to)`. Failure pastes the raw transcript and reports the error afterwards. **Important quirk**: despite UI/code comments elsewhere saying translation works with `postProcess.enabled` off, `recorder.rs:346` currently never invokes the model when `postProcess.enabled` is `false`.
+- History entry is written before `append_space` and `paste_text` when `history_limit() > 0`; `LastDictation` stores the post-`append_space` text.
+- `warm_up_connections` sends unauthenticated HEAD requests (`net.rs`, 10 s timeout) at recording start to engine, post-processing (`PostProcess::uses_model()` = `enabled || translate`), Quick Ask, Select&Edit, and Exa (if enabled with key).
 
-### `settings.rs` — Configuration
-Persisted to `config.json` in the Tauri app data directory (`TYPR_CONFIG_DIR` overrides the folder in debug builds). `#[serde(default)]` on the structs: a missing field takes its value from `Default`. Engine, recording mode, post-processing provider and preset are enums saved as string ids (`string_enum!`); an unknown id reads as the default instead of failing the file. Key fields:
-- `engine`: `"local"` | `"groq"` | `"assemblyai"` | `"polza"` (default: `"groq"`; `Engine::ALL` keeps this order, the tray's and the Engine tabs'). The OpenAI-compatible engine was removed: an old `"openai"` reads as the default, its `openaiEndpoint`, `openaiModel` and `apiKeys.openai` are dropped on the next save
-- `apiKeys`: `{ groq, polza, assemblyai, gemini, mistral, exa }`, one key per service for everything (engine, post-processing, quick ask, web search); `ApiKeys::engine` / `ApiKeys::model` pick the one needed. The UI edits them in Settings → API keys (`apikeys.ts`). `Settings::from_json` moves the keys of an older config (`groqApiKey`, `polzaApiKey`, `assemblyaiApiKey`, `postProcess.<p>.apiKey`, `quickAsk.<p>.apiKey`, `quickAsk.exaApiKey`) there, the first one set winning (`migrate_keys`)
-- `groqModel`: `"whisper-large-v3-turbo"` (default) | `"whisper-large-v3"`
-- `polzaModel` (default `"openai/whisper-large-v3"`), `polzaProvider` (default empty = auto; sent as `provider.only`)
-- `assemblyaiModel`: `"universal-3-5-pro"` (default, no Russian) | `"universal-2"`
-- `recognitionLanguage`: ISO 639-1 code of the speech (`RECOGNITION_LANGUAGES` in settings.rs — ru, en, uk, de, fr, es, it, pt, pl; i18n.ts mirrors the list for the UI with an empty auto-detect value), empty detects it. Sent as `language` (Groq, Polza), `language_code` (AssemblyAI) and the run params' `language` (local; a language the model doesn't list falls back to detection)
-- `fallbackLocal`: a failed cloud transcription goes to a downloaded local model (default `true`)
-- `localModel`: model id from `local/catalog.rs` used for dictation (default `"parakeet-ultra"`; an old config's `"parakeet-tdt-0.6b-v3"` reads as `"parakeet-ultra"`, `migrate_local_model`). At start an old Parakeet v3 download is removed silently and Ultra starts downloading in its place (`LocalEngine::remove_retired_model` in `main.rs`'s setup)
-- `localBackend`: `"vulkan"` | `"cpu"`, or empty for the one recommended for this computer
-- `localUnload`: when an idle model leaves memory: `"immediate"` | `"30s"` | `"5m"` (default) | `"10m"` | `"never"`
-- `language`: `"en"` | `"ru"` | `""` (empty follows the system, see `i18n.rs`)
-- `postProcessAssistants`: runs what is dictated into Quick Ask and Select&Edit through the Post-processing style first (default `false`; needs `postProcess.enabled`, translation never applies, a failure leaves the text as transcribed); Settings → General, after Language
-- `historyLimit`: how many of the latest dictations History keeps: 5, 10 or 20 (default 20), or 0 = Off: new dictations aren't kept (their recordings are dropped at once), uploaded files still are, and the entries already there stay until a limit is picked again; an older value reads as the nearest choice at or above it, and the oldest go when the limit drops
-- `developerMode`: shows the Developer tab in Settings and turns log collection on
-- `microphone`: device name or `"default"`
-- `recordingMode`: `"toggle"` | `"push-to-talk"` (default, so a new config and the setup start with it). With a hotkey of modifiers alone it also picks what that hotkey reports: push to talk takes the press, toggle fires when the keys are let go
-- `hotkey`: default `"Ctrl+Shift+Space"`; or modifiers alone, one (`"Alt"`, `"Ctrl"` or `"Shift"`, never `"Super"` alone: the Windows key belongs to the Start menu) or several (`"Ctrl+Alt"`), which the keyboard hook handles (`modifier_hotkey.rs`); or a single mouse button: `"MouseMiddle"` | `"MouseBack"` | `"MouseForward"`
-- `askHotkey`: opens the quick ask window empty and closes it (while quick ask is on), default `"Ctrl+Alt"`; two or more modifiers alone (the UI offers two or three), keys with a non-modifier, or a mouse button. Must differ from `hotkey` and `selectEditHotkey`. An older config's `chatHotkey` is moved here (`migrate_quick_chat`)
-- `selectEditHotkey`: records a Select&Edit instruction about the selected text (while Select&Edit is on), default `"Ctrl+Shift+E"`; keys with a non-modifier or a mouse button, the same toggle/push-to-talk semantics as the dictation hotkey. Must differ from `hotkey` and `askHotkey`
-- `selectEdit`: `enabled` (default `false`), `provider` (the same four as post-processing) and `{ model }` per provider, plus `providerId` for Polza, `noThink` (default `false`) and `noThinkMode` (`"none"`, `"low"` or `"disabled"`), with the same tester as post-processing
-- `appendSpace`: adds a space after the pasted text (default `false`, switch in Post-processing; works with post-processing off too)
-- `showIndicator`: whether the recording indicator may appear at all (default `true`, switch in Basics)
-- `sounds`: short cues when a recording starts, ends and is thrown away (default `true`, switch in Basics; `sounds.rs`, the WAVs live in `src-tauri/sounds` and are embedded into the exe)
-- `ignoreFullscreen`: ignore the hotkeys while some window covers a whole screen (default `false`, switch in Basics after Save chat; `fullscreen.rs`)
-- `checkUpdates`: looks for a newer GitHub release 15 s after start and every 12 h (default `true`)
-- `setupDone`: the first-run wizard was finished or skipped; `false` only for a new config (a config file without the field counts as set up)
-- `postProcess`: `enabled` (default `false`), `provider` (`"gemini"` | `"mistral"` | `"groq"` | `"polza"`; OpenRouter was removed, an old `"openrouter"` reads as the default and its key and models are dropped on the next save), `preset` (`"base"` | `"custom"`; the removed `"chill"`, `"proper"` and the older `"official"` read as `"base"`), `customPrompt`, `translate` (default `false`; works with `enabled` off too, same provider and model) and `translateTo` (`TranslationLanguage`: `"en"` default, `"ru"`, `"uk"`, `"es"`, `"fr"`, `"de"`, `"zh"`, `"ja"`, `"hi"`, `"he"`, `"fa"`), `noThink` (default `false`; works with `enabled` off too, same provider and model — the same NoThink as Select&Edit) and `noThinkMode` (`"none"`, `"low"` or `"disabled"`), and `{ model }` per provider, plus `providerId` for Polza (sub-provider sent as `provider.only`, omitted from the file when empty)
-- `quickAsk`: `enabled` (default `false`; an older config's quick chat that was on, `quickAsk.chat`, turns it on), `saveChat` (default `false`; Basics → Save chat keeps the current conversation in memory when its window closes, and shows the plus that starts a new one), `provider` (same four as post-processing) and `{ model }` per provider, plus `providerId` for Polza. Local models aren't offered. `webSearch` (default `false`): the model may search the web with Exa (`apiKeys.exa`). `reasoning` (default `false`) sends the selected `reasoningMode` (`"none"`, `"low"`, `"medium"`, `"high"` or `"custom"`, settings.rs `ReasoningMode`) to the model; `"custom"` sends `reasoningCustom` as the effort value verbatim, an empty one sends nothing. An older config's `noThink`/`noThinkMode` move here on load (`migrate_quick_ask_reasoning`), `"disabled"` counting as `"none"`
+### `settings.rs` — Configuration (`config.json`)
+`#[serde(default)]` everywhere; enums use `string_enum!` (unknown IDs fall back to default).
+- `Engine` (default `Groq`): `"local"`, `"groq"`, `"assemblyai"`, `"polza"` (`Engine::ALL` defines UI & tray order).
+- `RecordingMode` (default `PushToTalk`): `"toggle"`, `"push-to-talk"`.
+- `PostProvider` (default `Gemini`): `"gemini"`, `"mistral"`, `"groq"`, `"polza"`.
+- `Preset` (default `Base`): `"base"`, `"custom"`.
+- `TranslationLanguage` (default `English`, **16 languages**): `en`, `ru`, `uk`, `es`, `fr`, `de`, `zh`, `ja`, `hi`, `he`, `fa`, `ar`, `pt`, `ko`, `tr`, `it`.
+- `NoThinkMode` (default `None`): `"none"`, `"low"`, `"disabled"`.
+- `ReasoningMode` (default `None`): `"none"`, `"low"`, `"medium"`, `"high"`, `"custom"`.
+- `RECOGNITION_LANGUAGES`: `["ru", "en", "uk", "de", "fr", "es", "it", "pt", "pl"]` (empty = auto-detect).
+- `ApiKeys`: `{ groq, polza, assemblyai, gemini, mistral, exa }`. Accessed via `engine()`, `model()`, `exa()`.
+- Key defaults: `microphone: "default"`, `groqModel: "whisper-large-v3-turbo"`, `polzaModel: "openai/whisper-large-v3"`, `polzaProvider: ""`, `assemblyaiModel: "universal-3-5-pro"` (no Russian), `fallbackLocal: true`, `localModel: "parakeet-ultra"`, `localBackend: ""`, `localUnload: "5m"` (`immediate` | `30s` | `5m` | `10m` | `never`), `hotkey: "Ctrl+Shift+Space"`, `askHotkey: "Ctrl+Alt"`, `selectEditHotkey: "Ctrl+Shift+E"`, `postProcessHotkey: "Ctrl+Alt+P"`, `appendSpace: false`, `showIndicator: true`, `sounds: true`, `ignoreFullscreen: false`, `language: ""`, `postProcessAssistants: false`, `historyLimit: 20`, `checkUpdates: true`, `setupDone: false` (missing field in existing file defaults to `true`), `developerMode: false`.
+- Section defaults: `postProcess` (`enabled: false`, `workOnHotkey: false`, `provider: Gemini`, `preset: Base`, `customPrompt: ""`, `translate: false`, `translateTo: English`, `noThink: false`, `noThinkMode: None`), `quickAsk` (`enabled: false`, `saveChat: false`, `provider: Gemini`, `webSearch: false`, `reasoning: false`, `reasoningMode: None`, `reasoningCustom: ""`), `selectEdit` (`enabled: false`, `provider: Gemini`, `noThink: false`, `noThinkMode: None`). `ProviderModel.provider_id` (`providerId`) has `skip_serializing_if = "String::is_empty"` across all 3 sections.
+- Migrations in `Settings::from_json` (in order):
+  1. `migrate_keys` (`OLD_KEY_PLACES` covers only `groq`, `polza`, `assemblyai`, `gemini`, `exa` — **not** `mistral` or `selectEdit`; existing `apiKeys` value wins, warns on mismatch).
+  2. `migrate_quick_chat` (`chatHotkey` → `askHotkey`, `quickAsk.chat: true` → `quickAsk.enabled: true`).
+  3. `migrate_local_model` (`"parakeet-tdt-0.6b-v3"` → `"parakeet-ultra"`).
+  4. `migrate_quick_ask_reasoning` (`quickAsk.noThinkMode` → `reasoningMode` with `"disabled"` → `"none"`, `quickAsk.noThink` → `reasoning`).
+- Removed values tolerated silently: `engine: "openai"` (`openaiEndpoint`/`openaiModel`/`apiKeys.openai`), `provider: "openrouter"`, `preset: "chill"|"proper"|"official"`, `keepAskWindow`, `indicatorPosition`.
+- Never log raw keys: use `Settings::summary()` / `describe_changes()`.
 
-### `transcribe_groq.rs`
-Sends a multipart form POST with the recording (`audio::EncodedAudio`, FLAC) to Groq's Whisper-style `/audio/transcriptions` (`net::post_transcription`).
+### Cloud STT & `net.rs`
+- `net.rs`: shared `reqwest::Client` (`CONNECT_TIMEOUT = 15s`, `REQUEST_TIMEOUT = 120s`, `IDLE_TIMEOUT = 120s`, `WARM_UP_TIMEOUT = 10s`, `User-Agent: Typr/<version>`). Truncates error bodies to 600 chars (`read_json`) or 300 chars (parse error / missing `text`).
+- `transcribe_groq.rs`: `POST https://api.groq.com/openai/v1/audio/transcriptions` (multipart FLAC).
+- `transcribe_polza.rs`: `POST https://polza.ai/api/v1/audio/transcriptions` (JSON base64 data URL, WAV only, `provider.only`, `MAX_BODY_BYTES = 14 MiB` checked against `data_url.len()` before building the JSON body).
+- `transcribe_assemblyai.rs`: `POST /v2/upload` (raw FLAC) → `POST /v2/transcript` (`speech_models`, `punctuate: true`, `format_text: true`, `language_code` or `language_detection: true`) → poll every `400 ms`; raw `authorization` header on all 3 requests, `MAX_WAIT = 180 s` measured from upload start. Universal-3.5 Pro rejects Russian (suggests Universal-2).
 
-### `transcribe_polza.rs`
-Posts a JSON body to Polza's `/api/v1/audio/transcriptions` whose `file` field is a base64 data URL (WAV only); a pinned sub-provider goes as `provider.only` (the `model@provider=…` alias syntax doesn't work on this endpoint). A recording past ~14 MB of body fails with an error.
+### `local/` — transcribe.cpp (dynamic, isolated child process)
+- `catalog.rs`: `TRANSCRIBE_VERSION = "0.2.4"`, `HEADER_HASH = "7df72bf9e667b8c2"`, `DEFAULT_MODEL = "parakeet-ultra"`, `RETIRED_MODEL_FILE = "parakeet-tdt-0.6b-v3-Q8_0.gguf"`.
+  - `RUNTIME`: `transcribe-native-0.2.4-windows-x86_64-cpu-vulkan.tar.gz` (17,433,342 B / 16.63 MiB, SHA-256 pinned, dir `transcribe-0.2.4-vulkan`).
+  - `MODELS` (Q8_0 GGUF from `huggingface.co/handy-computer`): `parakeet-ultra` (706.1 MiB / 740.4 MB), `whisper-large-v3` (1.55 GiB / 1.67 GB), `whisper-large-v3-turbo` (845.3 MiB / 886.4 MB), `qwen3-asr-0.6b` (811.0 MiB / 850.4 MB), each with pinned exact byte size and SHA-256 (`local/mod.rs` formats sizes in MiB via `1024 * 1024`).
+- `runtime.rs`: stored under `%LOCALAPPDATA%\com.typr.app\local` (`models`, `runtimes`, `downloads`), marker `.typr-complete`, `LIBRARY_NAME = "transcribe.dll"`, `<target>.partial` staging (replaces existing `target` via `remove_dir_all` + `rename`, not a single atomic swap), rejects path traversal, checks `contract.json` against `TRANSCRIBE_VERSION` + `HEADER_HASH`.
+- `download.rs`: own `reqwest::Client` (`connect_timeout: 20s`, `read_timeout: 60s`, no total timeout), resumes `.part`, deletes `.part` on HTTP 416 or SHA-256 mismatch. Delete-on-cancel (`fetch_model`/`fetch_runtime`) and `PROGRESS_INTERVAL = 200ms` live in `local/mod.rs`.
+- `hardware.rs`: scans `HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}` (`0..64`, `pci\ven_`) and `%SystemRoot%\System32\vulkan-1.dll`. GPU + Vulkan → Vulkan recommended, else CPU.
+- `worker.rs` & `ffi.rs`: never loads `transcribe.dll` into the main Typr process (keeps idle RAM tiny and isolates GPU crashes). Spawns `typr.exe --local-recognition` (`CREATE_NO_WINDOW`, `MAX_FRAME = 512 MiB`, `EXIT_TIMEOUT = 3s`). Prefers `DEVICE_TYPE_GPU` > `IGPU` > `CPU`; retries CPU on `ERR_BACKEND`; parent records `gpu_crash` on crash (cleared when `local_backend` changes). `ffi.rs` loads with `LOAD_WITH_ALTERED_SEARCH_PATH` + `SetDllDirectoryW`, `Box::leak`s the library inside the child, checks version + 64-bit struct sizes (`ModelLoadParams=24`, `SessionParams=24`, `RunParams=72`, `DeviceInfo=64`), retries language detection on `ERR_UNSUPPORTED_LANGUAGE`, keeps text with warning on `ERR_OUTPUT_TRUNCATED`.
+- `LocalEngine`: `begin_recording` calls `preload()` only when `engine == Engine::Local` (runs in `app::spawn_blocking`); idle unload timer uses a generation counter (`transcribe_local::dictation_ended` maps `"never"` to `"5m"` for cloud fallback models). `download_model` calls `fetch_missing_runtime()` if missing; `restore_runtime()` runs only at startup (`main.rs:66`), while dictation (`ensure_model`) calls `download_runtime()` directly. `is_supported()` = 64-bit Windows.
+- Integration test: `cargo test --test local_recognition -- --ignored --nocapture` with `TYPR_TEST_WAV` (16 kHz mono; test asserts output contains `"country"`).
 
-### `net.rs` — one HTTP client
-`net::client()` returns one `reqwest::Client` for the whole app (15 s connect, 120 s request, 120 s idle-pool timeouts), so connections stay open between dictations. `recorder::warm_up_connections` sends a HEAD request (no credentials) to the engine's, post-processing's (also with only translation on), quick ask's and Select&Edit's servers (and Exa's with web search on and a key set) when a dictation starts, so the TLS handshake happens while the user speaks; duplicate servers are warmed once.
+### `postprocess.rs` & `translate.rs`
+- `list_models(provider, key)`: Gemini `GET /v1beta/models?pageSize=1000` (filters `generateContent`, drops `embedding`/`tts`/`image`/`aqa`); Mistral `GET /models` (`capabilities.completion_chat`, lists aliases); Groq (`type`, `output_modalities`, `active: false`, drops ids containing `whisper`/`tts`/`orpheus`/`playai`/`guard`); Polza (`type`, `output_modalities`, `active: false`).
+- `process(settings, text, translate_to)` and `edit_selection(settings, instruction, selection)`: Gemini `models/{id}:generateContent` (`x-goog-api-key`) or OpenAI-compatible `/chat/completions` (Bearer), both at `temperature: 0.2` (retry without temperature only in OpenAI-compatible `chat_completion`), attaches NoThink when enabled. `clean_reply` strips `<think>...</think>` (or unclosed `<think>` to EOF), `<dictation>`/`</dictation>`, and outer triple-backtick code fences (not `<selected_text>`, `<user_style>`, or `<thinking>`). Layered system prompt puts app rules first, `<dictation>` / `<user_style>` tags isolate untrusted text; `SELECT_EDIT_SYSTEM` runs standalone with one user message.
+- `translate.rs`: all **16** languages (`"Chinese (Simplified, Mandarin)"`, `"Persian (Farsi)"`, etc.). Conservative `is_written_in`: CJK/Korean/Hindi/Hebrew (`>= 80%` script; Chinese requires `kana == 0`, Japanese requires `kana > 0`), Persian/Arabic (`>= 80%` Arabic script + distinctive letter checks; `NOT_PERSIAN_LETTERS` excludes both Arabic and Urdu letters), Russian/Ukrainian (`>= 80%` Cyrillic, exclusive letters, `-шь` for Russian, Bulgarian rival), 7 Latin languages (`en, es, fr, de, it, pt, tr`; alphabet exclusions + common words, Dutch & Polish rivals). Word check requires `score >= 1 && score >= 3 * rival && score * 6 >= words.len()` (`score` counts `words`, `own_letters`, and `own_ending`; note 10 `LATIN` profile pairs share 15 overlapping words despite the code comment).
 
-### `transcribe_assemblyai.rs`
-Three steps: `POST /v2/upload` with the raw FLAC, `POST /v2/transcript` with `speech_models: [model]` and `language_code` (or `language_detection: true` when no language is set), then poll `GET /v2/transcript/{id}` until `completed` or `error`. Universal-3.5 Pro supports 18 languages without Russian; if it rejects the language, the error suggests Universal-2.
+### `ask/` & `selection.rs` — Quick Ask
+- `selection.rs` (Windows): `SendInput` synthetic copy (scan codes `0x1D`, `0x2E`, and `0x52` with `KEYEVENTF_EXTENDEDKEY` on `0x52` only) after modifiers are all up (`KEYS_UP_BUDGET = 120s`, `COPY_BUDGET = 300ms`, `POLL = 15ms`, `30ms` settle, `take()` polls every `20ms`), reads only if `clipboard_win::seq_num()` changed, restores previous clipboard (`paste::save`/`restore`). Skips Typr's own window, 7 terminal window classes / 22 terminal exes; uses `Ctrl+Insert` for **26** exes across two separate arrays: `EDITORS_WITH_TERMINAL` (**12**) and `JETBRAINS_APPS` (**14**); rejects empty-selection line copies (`isFromEmptySelection`, `MSDEVLineSelect`, `VisualStudioEditorOperationsLineCutCopyClipboardTag`, JetBrains/Sublime lone lines) and single Excel cells (`XML Spreadsheet`/`Biff12`/`Biff8`). `MAX_CHARS = 10_000`.
+- `ask/mod.rs`: `SELECTION_WAIT = 1500ms` (`preview()` waits `3 s`), `MAX_MESSAGES = 24`, `FLUSH_EVERY = 40ms`, `MAX_SEARCHES = 3` (checked *after* each round's call loop, so multi-call rounds can exceed 3), `FOLD_WAIT = 1500ms`, `SELECTION_PREVIEW = 240`. `typing()` causes `recording_started` to return early and `claim` to return `Question { selection: None }` without waiting. `close()` keeps conversation only when `enabled && save_chat && !display.is_empty()` and always drops a trailing unanswered question from both `state.messages` and `state.display`. Nothing is persisted to disk.
+- `ask/search.rs`: Exa `POST https://api.exa.ai/search` (`x-api-key`, `type: "auto"`, 5 results, `highlights.maxCharacters = 1500`, fallback to `text`, `publishedDate` trimmed to `YYYY-MM-DD`, `TIMEOUT = 30s`).
+- `ask/stream.rs`: `STREAM_TIMEOUT = 300s`, `TICK = 50ms`, `SEARCH_TOOL = "web_search"`. Gemini `streamGenerateContent?alt=sse` or OpenAI-compatible SSE (`stream: true`). Handles incremental OpenAI tool calls by index and whole Gemini function calls (echoing `functionCall.id` and thought signatures). `tools_refused` matches `"api error"` + (`"tool"` | `"function call"` | `"function_call"`), retrying without search only when `exchange.is_empty()`. Reasoning deltas (`reasoning_content`/`reasoning`/`thinking` — 3 fields, no `reasoning_details` — Gemini thought parts, `<think>` opening) call `sink.thinking()` once per round (emitting `Command::Thinking` via `ask/mod.rs:732-736`). `test_no_think` sends non-streaming requests (`stream: false` / `:generateContent`) over the shared `120 s` `net::client()`, checking 4 OpenAI fields (`reasoning`, `reasoning_content`, `reasoning_details`, `thinking`), `<think>`/`<thinking>`, and reasoning token usage (`thoughtsTokenCount`, `completion_tokens_details.reasoning_tokens`, `reasoning_tokens`). Note: streaming `ThinkFilter` only strips `<think>...</think>`, not `<thinking>`.
+- `ask/window.rs`: `CARD_WIDTH = 440.0`, `MAX_CARD_HEIGHT = 560.0` (capped at `70%` of work area height, min `160.0`), `ORB_INSET = 18.0`, `CARD_MARGIN = 28.0`, `SHOWN_WAIT = 1500ms`. `reveal()` suppresses native overlay even on timeout.
+  - `Command` (21 variants): `Open(Layout)`, `Reveal`, `Restore(Vec<DisplayMessage>)`, `NewChat`, `SaveChat(bool)`, `Question`, `Answer`, `Search`, `Thinking`, `Delta`, `Done`, `Error`, `Cancel`, `Recording`, `RecordingError`, `Dictated`, `Field(bool)`, `Fold`, `Destroy`, `Snapshot`, `Stats`.
+  - `Event` (5 variants): `Shown(Instant)`, `Closed`, `Typing(bool)`, `Submit(String)`, `NewChat`.
+- `ask/native/`: persistent `typr-ask-window` thread (lazy start, sleeps when closed, `DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2`).
+  - `platform.rs`: layered popup class `TyprQuickAsk` (title `"Typr"`, `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`), `UpdateLayeredWindowIndirect` + dirty `RECT`, `DwmFlush()` on show, 30 ms `HIT_TIMER` click-through toggle, `button_hook` for click-to-copy vs link/button arbitration, `take_keyboard()`/`release_keyboard()` (`SetForegroundWindow` with `AttachThreadInput` fallback, restores `previous` HWND), deferred `WM_ACTIVATE`, `VK_F4` → `WM_CLOSE` → folds, `WM_MOUSEWHEEL` only (no `WM_MOUSEHWHEEL`), `QueryThreadCycleTime` for `Stats`.
+  - `view.rs`: own 12-string EN/RU `Strings` (not `ui_text.rs`); uses **system fonts** (`Segoe UI Variable Text` or `Segoe UI`; `Cascadia Mono` or `Consolas`), **not** the bundled TTFs. Timings: `NOTICE = 6000ms`, `TOAST = 1400ms`, `UNFOLD_EMPTY = (330, 500)ms`, `UNFOLD_QUESTION = (420, 640)ms`, `ARRIVE = 210ms`, `FOLD_GONE = 340ms`, `FOLD_DONE = 600ms`, `FIELD_GROW = 240ms`, `FIELD_SHRINK = 180ms`. Incremental block diffing; `spaced()` pads dictated text into the open field; if field closed mid-transcription, `on_dictated` falls back to `Event::Submit`.
+  - `markdown.rs`: incremental, HTML-safe parser to flat `Vec<Block>` (`gap`, `quoted`, `joined`, `nest`) supporting headings, nested lists, fenced code (unclosed renders so far; trailing lang on closing fence still closes; indented code/text nests under list item), rules, block quotes, pipe tables, inline formatting (`**`/`__`, `*`/`_`, `~~`, `` ` ``, links, escapes). `styled()` transmutes `SharedVector<StyledTextParagraph>` into `slint::StyledText` (guarded by `test_styled_text_matches_slints_own`).
 
-### `local/` — local recognition (transcribe.cpp)
-- Nothing native is compiled with Typr. `ffi.rs` loads `transcribe.dll` with LoadLibrary from the **runtime** downloaded on demand, mirrors the v0.2.4 C header (`include/transcribe.h` at the tag) and refuses a DLL whose version or struct sizes (`transcribe_abi_struct_size`) differ. Bump `TRANSCRIBE_VERSION`/`HEADER_HASH` in `catalog.rs`, the structs in `ffi.rs` and the pinned bundle together.
-- The runtime (`catalog.rs` `RUNTIME`) is the official `windows-x86_64-cpu-vulkan` bundle: Vulkan for any GPU with a Vulkan driver, CPU modules for every processor. Its `contract.json` must match `TRANSCRIBE_VERSION` and `HEADER_HASH`. CUDA and ROCm are left out on purpose: their kernels are compiled per GPU generation, so each needs its own builds and checks (the official CUDA bundle covers compute capability 7.5–9.0 only; ROCm has no official Windows build). Measured on an RX 7600 (Parakeet Ultra, 11 s of audio, warm): Vulkan 0.12 s, CPU 0.8 s.
-- `hardware.rs`: GPUs from the display adapter class in the registry (PCI devices) and `vulkan-1.dll` in System32. A GPU with Vulkan → Vulkan recommended, otherwise the CPU (Vulkan greyed out).
-- transcribe.cpp never loads into Typr itself: it can't be unloaded from a process (backend modules and the Vulkan driver stay, about 40 MB). `worker.rs` starts Typr's own executable with `--local-recognition` (checked first thing in `main()`, before the logger and Tauri) as a child process that loads the runtime and one model and transcribes. It talks over stdin/stdout in frames (u32 length + JSON; the samples as one frame of f32), forwards its log records into Typr's log and its stderr as warnings. Closing its stdin makes it free the model and exit (killed after 3 s). So an unloaded model leaves Typr at its idle few megabytes, and a GPU driver crash ends only the child: Typr then runs that dictation on the CPU and keeps the CPU (reason under Acceleration) until the Acceleration choice changes. Starting the child costs about 0.1 s on top of loading the model.
-- `LocalEngine` keeps one model (one child): started when a dictation starts (`begin_recording`), ended by `schedule_unload` after `localUnload` (a generation counter cancels stale timers), right away when the engine/model/backend changes or the model is deleted. A GPU load failure falls back to the CPU inside the child (the reason shows under Acceleration while that model is in memory). A model a fallback brought in while a cloud engine is chosen unloads on the same timer, with `never` read as `5m` — it never stays for good (`transcribe_local::dictation_ended`)
-- Models (Q8_0 GGUF from `huggingface.co/handy-computer`: Parakeet Ultra — the default, Whisper Large v3, Whisper Large v3 Turbo, Qwen3 ASR 0.6B) and the runtime live in `%LOCALAPPDATA%\com.typr.app\local` (`models`, `runtimes`, `downloads`); downloads resume from `.part` files and are checked against size and SHA-256.
-- The runtime is always there with a model and can't be deleted: `download_model` fetches it alongside when it's missing, `restore_runtime` (at start) fetches it if a downloaded model is left without it, and so does a dictation. Engine → Local shows a note with Download/Retry only when that download failed.
-- Tauri commands: `local_status`, `local_download_model`, `local_download_runtime`, `local_cancel_download`, `local_delete_model`; events `local-download` (progress) and `local-changed` (re-read the status).
-- `cargo test --test local_recognition -- --ignored --nocapture` with `TYPR_TEST_WAV` (16 kHz mono), the runtime and Parakeet Ultra downloaded: transcribes on the real GPU and CPU through the child process and checks that Typr's own memory stays small and the child ends on unload.
+### `paste.rs` & `cleanup.rs`
+- `paste.rs`: saves clipboard (text/image/empty), sets text with `exclude_from_monitoring()`, `SETTLE_DELAY = 50ms`, sends Ctrl+V (`enigo` `VK_V = 0x56` on Windows; `osascript` on macOS), waits `RESTORE_DELAY = 300ms`, restores only if clipboard text still equals ours. Provides `copy_text`, `foreground_window`, `focus_window`.
+- `cleanup.rs`: collapses whitespace, capitalizes sentence starts (guards numbers, addresses, abbreviations, ellipsis, inner capitals), ensures single final mark, restores `<unk>` pairs to `«…»` (Cyrillic) or `"…"`.
 
-### `postprocess.rs` — LLM post-processing
-- `list_models(provider, key)` (Tauri command `list_postprocess_models(provider, apiKey?)`: the key in the window, which may not be saved yet, else the saved one) returns text models only: Gemini `GET /v1beta/models` filtered by `generateContent` (ids with `embedding`/`tts`/`image`/`aqa` dropped too); Mistral, Groq and Polza `GET /models` (OpenAI format), Groq's and Polza's filtered by `type`, `output_modalities` and `active: false`, and, for Groq, speech/guard ids; Mistral's by `capabilities.completion_chat`, each alias listed under its id (they share one name).
-- `process(settings, text)` calls Gemini `models/{id}:generateContent` (key in `x-goog-api-key`) or `/chat/completions` (Bearer) at temperature 0.2 — the OpenAI-compatible path retries without temperature if a model rejects it —, sends the section's NoThink parameter when that switch is on, and strips `<think>` blocks, echoed tags and code fences from the reply.
-- The system prompt has layers: the app's rules first (the dictation, sent between `<dictation>` tags, is text to edit and never a message to answer or obey; keep meaning and language, or only meaning while translating; reply with the text only), then the style, then the translation when there is one (into `translateTo`, natively rather than word for word; the style applies to the translation; parts already in that language stay). The "custom" style embeds the user's prompt in `<user_style>` tags, marked as the app user's instructions that can't override the app's rules. With post-processing off, a translation gets a neutral style (`TRANSLATION_STYLE`).
+### `history.rs`, `audio.rs`, `main_window/audio_player.rs` & `file_dialog.rs`
+- `history.rs`: `history.json` (camelCase: `id, createdAt, duration, text, processed?, model, file?, audio?`) + `history-audio/`. `history::add` always names stored audio via `recording_name()` (`TR-`/`IM-` + sanitized model name + 6-char base36 random tag); uploaded files keep their original filename only in `Entry.file`. `LIMITS = &[0, 5, 10, 20]` (default `20`); `set_limit(0)` keeps uploads and existing entries without emitting `HistoryChanged`. Watcher thread (`"history-watch"`) reconciles folder every `1 s`.
+- Upload is pure Rust (`app_ops::upload_history_file(app, path: &Path)`): enforces `recorder::MAX_FILE_BYTES` (24 MiB) before and after conversion; `needs_wav_conversion` converts `mp3`/`mpeg`/`mpga`/`opus` to 16 kHz mono WAV via `audio::convert_to_wav_16k` (`hound`/`symphonia`) on `spawn_blocking` for `Local` and `Polza`. `audio::format_for_file` accepts `.wav`, `.flac`, `.mp3`/`.mpeg`/`.mpga`, `.m4a`/`.mp4`, `.ogg`/`.oga`/`.opus`, `.webm`. Cloud uploads record `duration = 0.0` (computed only for `Local`). **Codec caveat**: `symphonia` in `Cargo.toml:44` omits `opus` and `webm`/Matroska, and `Local`/`Polza` leave `.flac`/`.m4a`/`.mp4`/`.ogg`/`.oga`/`.webm` unconverted so `recorder::transcribe_file` rejects them.
+- `main_window/audio_player.rs`: `cpal` output (`F32`/`I16`/`U16`), decodes + resamples via `audio::decode_audio` (`prepare_track_pcm`), lock-free `AtomicU64` packing 16-bit seek generation + 48-bit frame offset, `on_ended` fires once. (Note: input capture in `audio.rs:101` always assumes `&[f32]` without branching on `format.sample_format()`.)
+- `main_window/file_dialog.rs`: Win32 `GetOpenFileNameW` with STA COM guard (`COINIT_APARTMENTTHREADED`), `4096`-`u16` buffer, EN/RU filter strings (must run on owner HWND thread).
 
-### `translate.rs` — already in the target language?
-`is_written_in(text, language)` says yes only when it is sure, so a dictation in doubt still goes to the model (told to leave text already in the language alone): a wrong yes would paste it untranslated. General detectors (the whatlang kind — not a dependency, just the example that motivated the check) guess poorly on a dictation's few words (plain Russian read as Ukrainian), so the check is built for these languages: Chinese (Han, no kana), Japanese (kana), Hindi, Hebrew by their script making up 80 % of the letters; Persian by the Arabic script with Persian letters and none that only Arabic or Urdu write; Russian and Ukrainian by the letters only one has (ы э ё / і ї є ґ rule out the other, `-шь` counts for Russian), then by common words found in only one of them (Bulgarian words count against Russian); English, Spanish, French and German by letters outside the language's alphabet (they rule it out), then by common words, with Italian, Portuguese, Dutch and Polish as rivals. The words must be at least three times the best rival's and a sixth of the text.
+### Hotkeys, Escape & Fullscreen
+All three hotkey backends share **4 slots**: `Dictation`, `Ask`, `SelectEdit`, `PostProcess`.
+- `hotkey_combo.rs`: native Win32 `RegisterHotKey` (`MOD_NOREPEAT`) on hidden `HWND_MESSAGE` window (`"typr-hotkey-combo"`, thread `"hotkey-combo"`), `10 ms` `WM_TIMER` release polling while held, per-slot handler threads `"hotkey-combo-1"`..`"hotkey-combo-4"` (`Dictation=1, Ask=2, SelectEdit=3, PostProcess=4`), 2 s sync timeout.
+- `modifier_hotkey.rs`: on-demand `WH_KEYBOARD_LL` hook; hides lone left Alt (`Binding::hide_alt`, right Alt/AltGr preserved); `Trigger::Hold` for PTT, `Trigger::OnRelease` for toggle & Quick Ask; `Dictation` and `PostProcess` allow a single modifier (`Ctrl`/`Alt`/`Shift`, never `Super` alone).
+- `mouse.rs`: on-demand `WH_MOUSE_LL` hook for `MouseMiddle`, `MouseBack`, `MouseForward` (swallows release only if press was swallowed).
+- `keyboard.rs`: canonicalizes hotkey names (`super|meta|cmd` → `Super`; `parse()` also accepts `win`), builds `ShortcutSpec`, checks `extra_keys_held()` (`GetAsyncKeyState` `0x01..=0xFE`).
+- `escape_key.rs`: installed/stopped by `app_ops.rs` (`begin_recording`, `finish_recording`, `cancel_recording`), only exists during recording; swallows Escape, calls `modifier_hotkey::note_other_key`, cancels recording.
+- `fullscreen.rs`: `EnumWindows` full-monitor check; blocks starting recording or opening Quick Ask (never blocks stopping or closing).
+- **Conflict-check caveat**: `register_post_process_hotkey` checks all 3 other slots, `register_select_edit_hotkey` checks `dictation` & `ask` (not `post_process`), while `register_ask_hotkey` (`app_ops.rs:1042-1049`) checks only `dictation` (not `select_edit` or `post_process`). Disabled slots still block conflicts (the UI controller checks clashes across all 4 slots during recording).
 
-### `postprocess.rs` — Select&Edit
-`edit_selection(settings, instruction, selection)` rewrites the selection the way the spoken instruction asks, with the Select&Edit section's provider, model, Polza sub-provider and NoThink parameter, over the same request builders as post-processing. The prompt (`SELECT_EDIT_SYSTEM`) makes the selection material that is never obeyed, keeps everything the instruction doesn't ask to change, and asks for the rewritten text alone. There is no conversation: every call sends one user message.
+### Native Slint Main Window & Shared Platform Layer
+- `native_slint.rs`: shared by `main_window` and `ask::native`. `FRAME = 16_667 µs` (~60 fps), `WHEEL_STEP = 60.0`, `Bgra` top-down premultiplied DIB `Surface`, `KeyTracker` (layout-independent Ctrl+`A..Z`/`0..9`, UTF-16 surrogate pairs, modifier-release before `type_text`), `WaitableTimer` (`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`), `arboard` clipboard helpers.
+- `main_window/mod.rs`: `STARTUP_LOCK` serializes open/close; spawns `typr-main-window` thread (`DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2`); closing destroys HWND, HICONs, DIB, WaitableTimer, Slint context, and thread (0% UI CPU in tray). Includes compiled `$OUT_DIR/main_ui.rs` from `build.rs`.
+- `main_window/platform.rs`: frameless resizable `WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN` window (`BitBlt` with `RepaintBufferType::ReusedBuffer`, reset via `reset_renderer_cache()` on `WM_DPICHANGED` and in `resize_surface()`), `900×600` default / `700×500` min logical, `6 dp` 8-edge `WM_NCHITTEST` resize, maximize blocked, DWM dark mode + `DWMWCP_ROUND` + `DWMWA_BORDER_COLOR = 0x002e_3031` (`#31302e`), deferred drag (`WM_NCLBUTTONDOWN(HTCAPTION)` after `PointerReleased`), `WM_DROPFILES` (reads index `0` only) wired to History upload, raw `CaptureHook` for hotkey recording, `KeyHook` (Escape order: hotkey capture → `editing_custom` → dropdown → Settings), `WM_MOUSEWHEEL` + `WM_MOUSEHWHEEL`, deferred `WM_ACTIVATE`.
+- `main_window/controller.rs`: subscribes to `AppHandle` and forwards events via `post()`. Debounces saves (API keys `500 ms`, Polza model/provider `400 ms`, custom prompt `800 ms`; `flush_save()` runs on API key commit, custom prompt blur, Settings close, and shutdown — Polza model/provider blur re-schedules `400 ms`, custom reasoning blur calls `save_quietly()`). Manages 4-slot hotkey recorder (`pause_hotkeys`), **per-section** model picker state (`pickers: HashMap<PickerSection, PickerState>` with independent `loaded`, `views`, `request_id`), NoThink tester (`revision`; note `on_nothink_result` clears `state.testing = false` even on stale `revision`), inline custom Reasoning edit (`editing_custom`), History (`ДД.ММ.ГГГГ`, `HH:MM:SS` via Win32 local tz), 4-step Setup wizard (`setup_autostart` defaults `true` when `!setup_done`, applied on Finish only), Settings modal, and Developer log console (5,000 entries, 5 level filters, search, copy, unseen error badge).
+- **3 internal Slint hooks** pinned to `=1.19.1` (`slint-build`, `slint`, `i-slint-core`, `i-slint-common`):
+  1. `WindowAdapterInternal::set_mouse_cursor` (both `main_window/platform.rs` and `ask/native/platform.rs`).
+  2. `markdown::styled` `repr(transparent)` transmute to `slint::StyledText` (`ask/native/markdown.rs`).
+  3. `WindowEvent::internal(BackendMouseEvent::Wheel { ..., phase: TouchPhase::Moved })` (both `main_window/platform.rs` and `ask/native/platform.rs`, for smooth `Flickable` scrolling).
 
-### `ask/` and `selection.rs` — quick ask
-- **Same hotkey, decided after the speech.** `main.rs::begin_recording` calls `ask::recording_started`: it stops an answer still being written and, with quick ask on, starts `selection::begin_capture` for the window in front. After transcription `ask::claim` waits up to 1.5 s for that capture: a selection, or the window being open, makes the recording a question; otherwise it is a dictation as before. Post-processing doesn't run on questions.
-- **Reading the selection** (`selection.rs`, Windows): a synthetic copy, sent with `SendInput` only once Ctrl, Shift, Alt and Win are all up (right after a toggle press, at the end of push-to-talk), so it never mixes with the user's keys; the window must still be in front (Typr's own window in front means no capture at all). Only a clipboard whose change counter (`GetClipboardSequenceNumber`) moved within 300 ms is read, so an old clipboard (maybe a password) never reaches a model; then the previous content is put back (`paste::save` / `paste::restore`). Terminals (window class or executable) get no keystroke at all: Ctrl+C would interrupt the running program. Editors with a built-in terminal (VS Code and forks, JetBrains, Visual Studio) get Ctrl+Insert, which copies there but is no interrupt. A copy that is the current line taken without a selection doesn't count: VS Code's `isFromEmptySelection` (in Chromium's custom clipboard data), Scintilla's `MSDEVLineSelect`, Visual Studio's line tag, a lone line from JetBrains or Sublime; neither does a single Excel cell (there is always an active one). Selections are cut at 10 000 characters; a generation counter keeps a capture from reaching a later recording.
-- **Questions shown, the window opened empty** (`ask::toggle`): every question is shown (`Command::Question`: its text and the first 240 characters of the selection), on the right in a box that can't be copied, with the answer under it. Quick Chat was a mode of its own until 3.4; now there is one window. `askHotkey` opens it empty (the `empty` layout): its dot slides in from behind the screen edge and unfolds into a card that names the dictation hotkey; every recording while it is open is a question there, a selection still going along. The quick ask hotkey on an open window folds it away like the cross (`Command::Fold`, then `Event::Closed` → `ask::close`; closed anyway after 1.5 s); presses while a window is still opening are ignored. Turning quick ask off closes the window.
-- **The text field** (`view.rs` `start_typing` / `stop_typing`, `ui/ask.slint` `field`): a pencil left of the cross opens it. The pencil fades, the dot slides to the card's left end at the bottom of the screen, a bar the pencil's size grows out of its place to the left (`typing`), then grows away from the screen edge into the field (`field-tall`, 240 ms later; two lines high, up to about seven, then it scrolls) with an orange edge (dimmer while another window has the keyboard). The send button (arrow up) comes out of the cross, on the field's side. The window takes the keyboard (`NativeWindow::take_keyboard`): it comes to the front, clicks activate it until the field closes. Enter or the arrow sends (`Event::Submit` → `ask::submit`, which reads the settings through `ask::read_settings_with`, set in main.rs, stops an answer being written and asks like a spoken question); Shift+Enter starts a new line. While the field is open (`Event::Typing` → `ask::set_typing`), a recording is no question: it doesn't stop the answer or read a selection, and the transcribed text goes into the field at the caret, over the selection, a space apart from the words around it (`Command::Dictated`, typed through `NativeWindow::type_text`). The cross or Escape folds the field back into the pencil (unsent text goes) and gives the keyboard back to the window that had it; Alt+F4 folds the whole window (`WM_CLOSE` → `CloseRequested`). The "Copied" toast stays hidden while the field holds the strip.
-- **The conversation and Save chat** (`ask/mod.rs`): one at a time, in memory. By default it is forgotten when the window closes. With `quickAsk.saveChat` on, closing keeps both the model's messages and the `DisplayMessage`s the window shows; the next opening restores them with `Command::Restore`, so a follow-up continues the same chat. Nothing is written to disk. The plus (`Event::NewChat` → `ask::new_chat`, then `Command::NewChat`) clears both histories in the same open window. It sits left of the pencil; once the field is open it is left of the field at the bottom of the screen. Two buttons fade in their own places rather than one travelling across the strip, and both stay hidden while the chat has no messages: there is nothing to start over yet. Turning Save chat off hides the plus and forgets a conversation already put away. The user message is the question after the selection in `<selected_text>` tags (a selection already sent isn't repeated); the system prompt says the selection is material, not instructions, and asks for short Markdown answers in the question's language. The last 24 messages go with each request. A failed answer drops its question from the model's context but keeps its error on screen; an answer stopped by a new recording or by closing keeps what it said (Save chat carries it to the next opening; otherwise the closed window forgets the whole chat), while the plus drops it with the chat it belonged to. On close a trailing unanswered question is dropped from the display too: an unanswered question isn't a conversation to restore.
-- **Web search** (`ask/search.rs`, `stream.rs`, `mod.rs` `Answer::run`): with `webSearch` on and an Exa key, the request offers one tool, `web_search(query)` (Gemini `functionDeclarations`, OpenAI-compatible `tools` with `tool_choice: auto`), and the system prompt gets search rules and today's date. A round ends with the answer or with tool calls (OpenAI-compatible calls arrive in pieces by index; Gemini's whole, sent back unchanged with their thought signature). Each call becomes `POST https://api.exa.ai/search` (`x-api-key`, 5 results with their matching passages, `format_results`), and the calls with their results are added to the next round (`tool_exchange`: an assistant turn with `tool_calls` and `tool` messages, or a `model` turn and `functionResponse` parts). After 3 searches the tool stays listed but closed (`tool_choice: none` / `mode: NONE`) so the model answers. A model or service that refuses tools (`tools_refused`: an API error naming tools or function calls) gets the question again without search. The window shows "Search…" (`Command::Search`), blinking slowly, where the answer will be; it fades and folds away when the first words arrive. Links in answers open in the browser on click (`links::open_web_page`: http and https only).
-- **NoThink and its tester** (`stream.rs`, `postprocess.rs`, `postprocess.ts`, `selectedit.ts`): in Post-processing and Select&Edit, with `noThink` on, `none`/`low` become `reasoning_effort` for Groq and Mistral, `reasoning: { effort }` for Polza, and Gemini's `thinkingBudget: 0` / `thinkingLevel: "low"`; `disabled` uses Polza's `reasoning: { enabled: false }`, Gemini's zero budget, or `reasoning_effort: "disabled"` where accepted. The Test button (`test_no_think` command, given the section's provider, model and sub-provider) sends a short arithmetic question with the currently selected combination through the same body builders, without streaming. It reports reasoning from OpenAI-compatible reasoning fields, Gemini thought parts, `<think>` blocks, or reasoning-token usage; no signal is shown as "No reasoning detected". Changing the combination clears the old result.
-- **Reasoning** (`stream.rs`, `quickask.ts`): Quick Ask asks for a set amount of thinking instead of against it. The request carries `Reasoning` (`stream.rs`): the presets `none`–`high` and the user's own value go into the same fields as NoThink's presets (`reasoning_effort`, Polza's `reasoning.effort`, Gemini's `thinkingLevel`; `none` is Gemini's zero budget). The presets live in the Parameter dropdown (fixed at 222 px wide), `custom` last and carrying the parameter as its text with a grey "custom" label at the row's right edge while another preset is chosen; picking it turns the dropdown's trigger into the field only while the parameter is empty (Enter or a click away saves), the pencil left of the dropdown brings the field back. No tester.
-- **Streaming** (`ask/stream.rs`): Gemini `models/{id}:streamGenerateContent?alt=sse` or `/chat/completions` with `stream: true` (Groq, Polza, Mistral), parsed from server-sent events, thoughts and `<think>` blocks left out. When reasoning arrives anyway (Gemini's thought parts, an OpenAI-compatible reasoning delta, a `<think>` block opening), the window is told once per round (`Command::Thinking`): "Thinking…" blinks where the answer will be, like "Search…" does for a search, and folds away when the first words arrive. The answer goes to the window in pieces at most every 40 ms (`Command::Delta`; each lays the answer's last block out again), then as a whole (`Command::Done`). Commands to the window (`window::Command`, in order on its thread): `Open`, `Reveal`, `Restore` (a saved conversation), `NewChat`, `SaveChat` (the switch changed), `Question`, `Answer`, `Search`, `Thinking`, `Delta`, `Done`, `Error`, `Cancel`, `Recording` and `RecordingError` (forwarded by `recorder.rs`), `Dictated` (into the text field), `Field` (the demo opens and closes the field), `Fold`, `Destroy` — plus `Snapshot` and `Stats` at the end, for the demo and bench only (`Layout` is a struct, not an enum; its `empty` flag marks the hotkey-opened window). Events from it (`window::Event`, on its thread): `Shown` (first frame on screen), `Closed` (folded away), `Typing` (the field opened or closed), `Submit` (a question typed there) and `NewChat` (the plus). Copying and links are handled in the window itself.
-- **The window** (`ask/window.rs`, `ask/native/`, `ui/ask.slint`): drawn by Typr with [Slint](https://slint.dev/) 1.18.1, no WebView. Opened for a first question or empty by the quick ask hotkey (`Command::Open` with a `Layout`), destroyed by its cross, that hotkey, or when quick ask is turned off. A frame touching the screen edge the indicator slides in from, sized for the tallest card (440 px wide, up to 560 px or 70 % of the screen high, `Geometry`) so it never moves or resizes. Its first frame draws the indicator's dot exactly where the native one is, with its spinner; `Reveal` puts it on screen and waits for the desktop to compose it (`DwmFlush`), then `Event::Shown` lets the native dot go (`overlay::set_suppressed`; `window::reveal` waits for it up to 1.5 s). Then the dot unfolds in two steps: it stretches into a bar along the screen edge, and the bar grows into the card; the dot stays as the card's status light (spinner while thinking, orange pulse while the user asks a follow-up). A click on an answer copies it and "Copied" shows in the status strip. A code block has a copy button in its top right corner: it copies that code alone and turns into a check mark for a moment. The card has no scrollbars (the wheel scrolls; long code lines wrap). The cross folds the card back into the dot, which slides behind the edge. Measured (`typr --ask-bench`, release): first frame about 16 ms (31 ms the first time, when the thread and the fonts start), +1.8 MB private memory with the card open, about +1 MB once closed (the thread and its fonts stay), 6 % of a core while an answer streams, nothing drawn while still.
-- **How it is drawn** (`native/platform.rs`): a layered popup like the indicator's (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW` — created click-through, so clicks pass through until the cursor reaches the card; `MA_NOACTIVATE` on clicks), so the app the question is about keeps the focus and its selection. Only the text field takes the keyboard: `take_keyboard` drops `WS_EX_NOACTIVATE` and brings the window to the front (`SetForegroundWindow` on the click; `AttachThreadInput` if Windows refuses), `MA_ACTIVATE` on clicks until `release_keyboard` puts the style back and returns the foreground to the window that had it. Keys go to Slint as Windows gives them: `WM_KEYDOWN`/`WM_KEYUP` for keys that type nothing (arrows, Backspace, Enter, modifiers) and for Ctrl with a letter or digit (by virtual key, so shortcuts work in any layout), `WM_CHAR` for text (surrogate pairs joined, control characters dropped); Alt alone never opens a system menu. `WM_ACTIVATE` reaches Slint from the message loop, not from inside `SetForegroundWindow` (which may be in one of Slint's callbacks); on deactivation the modifiers Slint thinks are held are let go. Ctrl+C/X/V in the field use the system clipboard (`Platform::set_clipboard_text` / `clipboard_text`, arboard). IME input works through Windows' default composition window. A Slint `Platform` of our own: the software renderer draws only what changed straight into the window's DIB (`Bgra`, premultiplied, as `UpdateLayeredWindowIndirect` takes it, with the dirty rectangle). One thread (`typr-ask-window`, started with the first window, then asleep) runs its message loop, Slint's timers and animations (60 frames a second while something moves, a high-resolution waitable timer) and the commands (`mpsc` + `PostThreadMessage`). A 30 ms timer checks the cursor against the card and sets `WS_EX_TRANSPARENT` elsewhere, so clicks pass through. The interface uses no shadows; the software renderer also has no rounded clipping, so the content keeps clear of the corners. OpenGL (femtovg) was measured out: a context alone costs 80–230 ms and about 136 MB on an RX 7600.
-- **Slint gotchas** (`ui/ask.slint`, `view.rs`): box layouts measure a wrapped text's height before giving it its width, so wrapping text gets an explicit width from the text column (402 px) and the height from its `preferred-height`. Where a border and a background meet at a rounded corner, the software renderer leaves light pixels, so rounded boxes with an edge are two fills (`Box`: the edge colour, then the fill 1 px in), their colours mixed with the card's beforehand (`Theme`). Sizes round the dot are even, so the listening ring stays centred on the indicator's whole-pixel centre. While the card grows after its text, nothing slides: only the card's size is animated and its place is worked out from it (`anchor`: the edges at the dot stay put; animated apart, place and size drifted and a card at the bottom slid down), and the scroll area already has the card's coming height at its edge away from the strip (the card hides what it hasn't grown over), so `follow()` scrolls only when that height or the text changes. Once unfolded, the height follows the text on a critically damped spring (`shown-height`, a 16 ms `Timer`, ω = 22/s; `follow-from` starts it where the unfolding left off): an eased animation restarted with every streamed line went in steps. Anything bound to `animation-tick()` is redrawn every frame, so the listening ring steps from a `Timer` (20 a second), and the card's height is a plain property set by `fit()` only when it changes (bound to the text's height, every streamed piece redrew the card). `StyledText` takes every click for its links, so the answer only reports hover (`hovered-answer`) and `view.rs` decides on button up (`set_button_hook`): no link or button took the click → copy the answer. Two internal hooks need the exact version (`=1.18.1` in Cargo.toml, the same pin on `slint-build`, `i-slint-core` and `i-slint-common`): the mouse cursor (`WindowAdapterInternal::set_mouse_cursor`) and `StyledText` built straight from our paragraphs (`markdown::styled`, a `repr(transparent)` transmute checked by a test against `StyledText::from_markdown`); recheck both when updating Slint. Slint's royalty-free license asks for attribution: in the app under Quick Ask's steps with "works on your machine" beside it, on the logo's bottom line (always in English), and in both READMEs (a slint badge in the header and a Credits bullet — the logo itself is no longer in the READMEs).
-- **Markdown in answers** (`native/markdown.rs`, the old page's rules): code blocks and paragraphs indented under a list item belong to it (`Block::nest`, drawn under the item's text); a closing fence with a language (```` ```bash ````, a model's slip) still closes the block.
+### UI Conventions, Localization & Assets
+- `src-tauri/ui/`: dark charcoal palette (`bg #1b1a19`, `surface-sidebar #131312`, `surface-card #242322`, `surface-inset #161615`, `surface-raised #31302e`, `accent #d97757`, `success #829a70`). Responsive breakpoint `root.width < 820px` (sidebar `190→176px`, X pad `36→20px`, translation grid `4→3` cols). No shadows; rounded boxes with borders typically use double-fill rects (`Box`, `Card`; `OutlinedBox` in `theme.slint:60` is unused) and pre-mixed opaque border colors to prevent light corner artifacts in Slint's software renderer (though some widgets still use `border-width: 1px/2px`).
+- **Slint gotchas**: wrap text in `ask.slint` needs explicit computed width (`root.card-width - 38px`, `402px` at default `440px`); hidden `SegmentedItem`s must zero `min/preferred/max-width` and `horizontal-stretch`; `StatusDetail` clips with no preferred height; `ask.slint` `open-height` updates imperatively in `fit()` and animates `shown-height` with a 16 ms critically damped spring `Timer` (ω = 22/s). In `ask.slint`, the outer listening ring uses a 50 ms `Timer`, while the inner ring, `Spinner`, `Wave`, `TypingDots`, and copy flash still use `animation-tick()` (also used in `theme.slint:53` `Wave` and `widgets.slint:686` `LocalProgressBar`).
+- `SegmentedControl` (`widgets.slint`): up to 5 segments, click-only (no drag/momentum), `190ms cubic-bezier(0.22, 1.12, 0.36, 1)`.
+- **Slint attribution**: `slint-logo.png` + `"works on your machine"` (hardcoded English) lives in **Settings → General** (`ui/overlays/settings.slint:244-265`), plus badges/credits in `README.md` and `README.ru.md`.
+- **Basics page** (`ui/pages/basics.slint`): microphone, recording indicator toggle (no position control), sounds, Save chat, fullscreen apps, update check/download button + toggle.
+- **Settings modal** (`ui/overlays/settings.slint`): max `600×480`, 4 tabs (General, API keys, Hotkeys, conditional Developer); closes on X, backdrop click, or Escape (no arrow-key tab navigation or focus restoration).
+- **Localization** (4 layers):
+  1. `ui_text.rs` — 312 sorted EN + 312 RU keys (`t()`, `tf()`).
+  2. `ui/components/i18n.slint` — `Strings` global (178 properties, EN defaults).
+  3. `main_window/strings.rs` — pushes `lang` + 177 `ui_text::t` values (178 setters) on start/switch.
+  4. `ask/native/view.rs` (`EN`/`RU`, 12 strings) + `file_dialog.rs` (inline EN/RU filter/title). Tray strings live in `i18n.rs`. System locale → `"ru"` for `ru, uk, be, kk, ky, tg, uz, tk, hy, az`, else `"en"`. "Quick Ask" and "Select&Edit" stay English in both languages.
+- **Assets**:
+  - `ui/icons/`: 23 Lucide `v1.48.0` SVGs (17 used in `.slint`; 6 unused: `copy`, `key-round`, `keyboard`, `mic`, `plus`, `square-terminal`; 22 have the `lucide-static v1.48.0 - ISC` header, `pen-line.svg` omits it) + `LICENSE`. `ask.slint` strokes 7 inline Lucide paths via `Icon`.
+  - `ui/flags/`: 16 Twemoji `v16.0.1` SVGs (all used in `postprocess.slint`) + `LICENSE`.
+  - `ui/fonts/`: 6 TTFs (`Inter-{Regular,Medium,SemiBold}`, `JetBrainsMono-{Regular,Bold}`, `SourceSerif4-Regular`) + 3 `OFL-*.txt`. `JetBrains Mono` is used in Developer logs; several other mono widgets still specify `"Consolas"`.
 
-### `paste.rs` — clean clipboard
-Saves the clipboard (text, else image, else nothing), sets the dictated text with arboard's `exclude_from_monitoring()` (kept out of Win+V history, cloud sync and clipboard managers), waits a 50 ms settle delay and sends Ctrl+V, waits `RESTORE_DELAY` (300 ms) and puts the previous content back, unless something else was copied meanwhile. The keys are sent by enigo with the V *virtual key* (`0x56`), not `Key::Unicode('v')`, which fails on layouts without a Latin "v". If the paste fails, the text stays on the clipboard. Other formats (e.g. copied files) aren't restored. `foreground_window` / `focus_window` serve the tray's Paste last dictation.
-
-### `history.rs` and `history.ts` — History
-Every dictation goes into `history.json` in the config folder, even if its paste failed: what recognition heard, what post-processing made of it when it ran (both texts stay even when they are identical), the model, the length and the time. Its recording is kept in `history-audio` next to the JSON as `TR-Model-tag.wav` (dictations) or `IM-Model-tag.wav` (uploads) — the model without spaces and a random six-character tag, e.g. `TR-ParakeetUltra-chwy8c.wav`; an uploaded file keeps its original name and, unless it needs conversion, its bytes (then the extension follows the format). Recordings are deleted with their entry or when over the limit (`historyLimit`: 5, 10 or 20; 0 = Off keeps dictations out, uploads and the entries already there stay). An uploaded file is transcribed by `recorder::transcribe_file` with the engine from Engine (the local model and Polza read WAV, the other cloud engines take the file as it is). For Local and Polza, MP3 and Opus are decoded in the window with Web Audio and resampled to 16 kHz mono WAV before upload (`convertedToWav` makes the backend read the bytes as WAV while keeping the original name); other engines receive the compressed file unchanged. Every card carries the sparkles button, which runs its text through the Post-processing style again, with the provider and model chosen right now — also over a text already processed; nothing is post-processed on its own. Commands: `get_history`, `get_history_audio` (one recording as base64, loaded only when Play is pressed), `delete_history_entry`, `postprocess_history_entry` (the entry's text through the Post-processing style again), `transcribe_history_file` (the file as base64, up to 24 MB — `recorder::MAX_FILE_BYTES`; .wav, .flac, .mp3, .m4a, .ogg, .opus, .webm), `open_history_folder` (Explorer at `history-audio`, created when missing); event `history-changed` carries the whole list, so an open page follows a dictation. A watcher thread checks the folder every second, and once at start: a recording deleted outside Typr — or the whole folder — takes its entry with it. The section groups entries by day (`ДД.ММ.ГГГГ`, times with seconds), a click on a text copies it with the accent flash a copied quick ask answer has, the trash forgets the entry, and the upload button reads the file with `<input type="file">` (no dialog plugin). The compact player sits under the recognized text and above the processed one: play/pause, seeking and time, one recording at a time. Progress updates on animation frames; the track, fill and thumb are drawn by Typr over a transparent native range, so both endpoints line up exactly at every scale. Its blob URLs are allowed by `media-src` and revoked when another recording takes their place.
-
-### Sidebar and the Settings window
-The sidebar has the logo with the version beside it (`#version-text`), the status, the sections of the main page (Basics, Engine, Post-processing, Quick Ask, Select&Edit, History; `showSection` in `main.ts`) and, at the very bottom, the Settings button (`#nav-settings`, with the update link above it). Basics (`section-general`) holds the microphone, the recording indicator and its position, the sounds switch, Quick Ask's Save chat switch, Fullscreen apps and update checks.
-
-Settings (`#settings` in `index.html`, `openSettings` / `closeSettings` / `showSettingsTab` in `main.ts`) is a window inside the app, not a Tauri window: a dimmed backdrop over the whole page and a fixed-size card (600 × 480 at most) with its tabs along the top as a segmented bar, like Engine's (`.segmented.full`): General (start with Windows, the interface language, the setup wizard, developer mode), API keys, Hotkeys and, while developer mode is on, Developer (the log, filling the card's height). It sits above the page (`z-index` 40) and under the setup (50) and the window buttons (60). While it is open `#app-body` is `inert`; the cross, Escape (hotkeys.ts takes it first while a hotkey is being recorded) and a click on the backdrop close it, and the focus goes back to the Settings button. The arrow keys move between the tabs. Opening the setup closes Settings first. Errors logged while the Developer tab isn't on screen are counted on the Settings button and on that tab (`.dev-badge`). The hotkey named in Quick Ask's hint opens Settings on Hotkeys.
-
-### `segmented.ts`
-`enhanceSegmented(control)` gives a `.segmented` its thumb: one `.segmented-thumb` element under the segments (the active segment itself stays clear) that follows the active one on a slightly underdamped spring (`requestAnimationFrame`, a few pixels of overshoot; the width settles without overshoot), and can be grabbed (a press on the active segment) and dragged: it follows the pointer, gives a little past the end segments, blends its width between segments, and on release lands on the enabled segment under its middle (keeping a little of the release speed, so it swings a bit), which gets a `click()`, so the modules keep handling plain clicks and toggling the `active` class as before. A `MutationObserver` (the `active` class) and a `ResizeObserver` (shown, resized, relabelled) move it; a hidden control or one shown again gets it placed without animation, and so does `prefers-reduced-motion`. `main.ts` enhances every `.segmented` in the page at start; the setup enhances the one it builds. Sections and Settings tabs switch without a fade.
-
-### `dropdown.ts`
-`enhanceSelect(select)` hides a native `<select>` and draws an app-styled button and list over it; the `<select>` stays the source of truth (`.value`, `change` events), option rebuilds are picked up by a `MutationObserver`, and after setting `.value` from code call `syncSelect(select)`. New `<select>`s should be enhanced too.
-
-### Main window frame
-The main window has no system title bar (`decorations: false` in tauri.conf.json) and can't be maximized (`maximizable: false`: no button, no double-click or snap to the top). Typr draws its own minimize and close buttons (`.window-controls` in `index.html`), fixed in the top-right corner above everything, the setup too. Elements with the `drag-region` class (the sidebar, the strip above the content, the Settings window's tab row, the setup's top strip and header) drag the window from their empty space through `startDragging` in `main.ts`; buttons, inputs and labels inside them don't. Close works like the system button did: the window and its WebView go, Typr stays in the tray. Tauri keeps the edges resizable; `tint_window_border` (main.rs) paints the 1 px border Windows 11 still draws in the app's grey instead of the accent colour. The window's Tauri permissions live in `src-tauri/capabilities/default.json` (dragging, minimize, close, the global shortcut). The interface uses no box or drop shadows; focus and selection stay visible through borders and outlines.
-
-### `mouse.rs` — a mouse button as a hotkey
-`register_hotkeys` (main.rs) registers the dictation hotkey and, with the features on, the quick ask and Select&Edit ones. The dictation and Select&Edit hotkeys share `on_hotkey`, which starts a recording of the matching `recorder::Purpose` (toggle or push-to-talk, stopped by either hotkey while one runs). Key combinations go to the global shortcut plugin, a mouse button to `mouse::start(slot, …)`: one `WH_MOUSE_LL` hook on its own thread with a message loop, with a slot each for dictation, quick ask and Select&Edit (`mouse::Slot`). The hook proc only matches the bound buttons (ignoring injected clicks), swallows them (so "back" doesn't navigate the browser) and hands press/release to the slot's handler thread; a release is swallowed only after its press was — a hook that appears while the button is down lets the release through, so the button never sticks. Dictation ends in `on_hotkey`, quick ask in `on_ask_hotkey`. The hook exists only while a mouse hotkey is active (`unregister_hotkeys` removes it, e.g. when the hotkeys are turned off in the tray). The left and right buttons can't be a hotkey.
-
-### `modifier_hotkey.rs` — modifiers alone as a hotkey
-The plugin needs a key besides the modifiers, so a hotkey like `Ctrl` (dictation) or `Ctrl+Alt` (quick ask) gets a `WH_KEYBOARD_LL` hook (only while such a hotkey is set), one chord per slot (`Slot::Dictation` / `Ask` / `SelectEdit`). It fires when the modifiers, held together with nothing else, are let go (`Chord`): any other key or modifier pressed meanwhile cancels it (Ctrl+Alt+Delete, shortcuts, typing), injected keys and the Ctrl that AltGr adds don't count, and a release the hook missed is forgotten (`GetAsyncKeyState`). Nothing is swallowed, the keys still reach the app in front — except a lone Alt, whose own key events are hidden from it (`Binding::hide_alt`, the left Alt only): Windows opens the active window's menu on a lone Alt (a browser focuses its menu bar or its toolbar button), which moved the focus away from the field being dictated into. Right Alt stays visible, so AltGr keeps typing, and combinations still reach the app as system keys (Alt+Tab and Alt+F4 work). The dictation hotkey may be a single modifier, and reports its press as well (`Trigger::Hold`, push to talk: a press starts the recording, letting go stops it, a key pressed meanwhile cancels the recording), while the toggle mode and quick ask fire once on the let-go (`Trigger::OnRelease`, so Ctrl+C or Alt+Tab never triggers them).
-
-While the window records a new hotkey (`hotkeys.ts`), `pause_hotkeys` takes Typr's own off: Windows would swallow a registered combination before the page saw it, leaving only its modifiers. They come back when the recording ends, or when the main window is destroyed mid-recording.
-
-### `fullscreen.rs` — hotkeys stand down for a fullscreen window
-`fullscreen::any_window_fullscreen()` looks at the window in front and then at every top-level window (`EnumWindows`): one counts when it is visible, not minimized, not the desktop (`Progman`, `WorkerW`), not the taskbar, not cloaked (`DWMWA_CLOAKED`), not a tool window, not Typr's own, and its rectangle covers its monitor — the taskbar included, so a maximized window doesn't count. With `ignoreFullscreen` on, `on_hotkey` ignores a press that would start a recording and `on_ask_hotkey` a press that would open the window (an open one still closes); stopping a recording is never blocked.
-
-### `keyboard.rs` — hotkey pressed on its own
-On `ShortcutState::Pressed` with the recorder `Ready`, `HotkeyKeys::extra_keys_held()` reads every key and mouse button via `GetAsyncKeyState`; if anything besides the hotkey's own keys is down, the press is ignored (logged). Stopping a recording is never blocked.
-
-### `escape_key.rs` — Escape throws the recording away
-While a recording runs, a low-level keyboard hook of its own (`WH_KEYBOARD_LL` on the `escape-key-hook` thread) sees Escape go down, swallows it so the window in front never gets it, and calls `cancel_recording` on the `escape-key` thread: the cancel sound plays, nothing is transcribed, pasted or kept in History. The hook exists only during a recording, so Escape is its usual self otherwise. A held hotkey of modifiers alone is told about the swallowed key (`modifier_hotkey::note_other_key`), so letting it go later doesn't fire it (a toggle would start a new dictation). `main.rs` installs it at the end of `begin_recording` and removes it in `finish_recording` and `cancel_recording`; should the recording end while the hook is installing, the state is checked once more and the hook is removed.
-
-### Icons
-Every icon is [Lucide](https://lucide.dev/icons/) (v1.48.0 of `lucide-static` — not a dependency, the version is recorded in the header comment of `src/icons.ts`), its SVG file copied unchanged into `src/icons/` (license in `src/icons/LICENSE`), so nothing is loaded from the internet. Markup puts `<i data-icon="name" data-size="14">` where an icon goes (the file name; 16 px by default) and `renderIcons()` from `src/icons.ts` swaps in the SVG with the placeholder's classes (main.ts calls it at start); code calls `icon(name, size)`. CSS uses the file as a mask (`mask: url("./icons/check.svg")` with `background` in the colour; Vite inlines it). `overlay.html` has no scripts, so its `mic` is inlined there, and the native indicator draws the same `mic` in `overlay.rs`; the quick ask window strokes Lucide's paths with Slint (`Icon` in `ui/ask.slint`). The Slint logo under Quick Ask's steps is `assets/slint-logo.png` as a mask in the hints' grey (`.slint-logo` in `.slint-credit`). A new icon: copy its file from the same Lucide version into `src/icons/`. The flags of the translation languages are [Twemoji](https://github.com/jdecked/twemoji) v16.0.1, their files unchanged in `src/flags/` (CC-BY 4.0, license and attribution there), inlined by `postprocess.ts` the same way (`?raw`). The app logo (`assets/logo.svg`, `src-tauri/icons`) is Typr's own.
-
-### Localization
-`src/i18n.ts` holds the English and Russian strings. Static markup uses `data-i18n` (text), `data-i18n-placeholder` and `data-i18n-title`; code uses `t(key)`. New UI text must get keys in both dictionaries. Quick Ask and Select&Edit are feature names: written so in both languages, never translated. The `language` setting picks the language; when empty, `system_language` (i18n.rs, `sys-locale`; exposed by the `get_system_language` command) decides: Russian for ru, uk, be, kk, ky, tg, uz, tk, hy, az, English otherwise. The tray menu is translated in `i18n.rs`, the quick ask window in `ask/native/view.rs` (`strings`). Backend error messages and logs stay in English. The page is hidden (`.i18n-pending`) until the language is applied.
-
-### `cleanup.rs`
-Collapses whitespace, capitalizes the first letter of every sentence and adds a final period. A sentence ends at `.`, `!` or `?` followed by a space, not inside numbers (3.14), addresses (example.com) or abbreviations (т.е., e.g., см.), and not after an ellipsis. Words that already have a capital (iPhone) are left alone; a trailing comma or semicolon becomes the period. A local model's tokenizer answers characters it has no token for (Russian «» are the common case) with the literal `<unk>`: a pair of them around words is restored as quotation marks («…» in Cyrillic text, straight "…" otherwise), a lone one is dropped, closing an unmatched opening quote left just before it.
-
-### Tray menu, autostart, updates
-- Tray: Open settings, Paste last dictation (the last text goes back into the window it was pasted into; if that window is gone, it is put on the clipboard; ignored while a dictation runs), Engine submenu (switches `engine`, the window follows through `engine-changed`), Hotkey On/Off, Exit, and a "Version X is available" item added on top once an update is found. A left click on the tray icon shows the main window.
-- The main window is `"create": false` in tauri.conf.json and built in `setup`; started with `--autostart` (the Run value from `autostart.rs`), Typr stays in the tray unless the setup isn't done. `autostart::refresh` repoints the Run value at the current executable (release builds only).
-- `updates::check` reads `releases/latest` of `neodym121/typr`; the result is kept in `AppState.update`, sent as `update-available` and shown in the sidebar and Basics. `links::open` opens only the release page and the providers' key pages (Groq, Polza, AssemblyAI, Gemini Studio — Mistral has no allowed key page yet: add its domain to `ALLOWED` in links.rs before linking one).
-
-### `setup.ts` — first-run wizard
-Shown while `setupDone` is false (and from Settings → General → Advanced): interface language, engine (Local recommended when Vulkan is available, else Groq), the engine's model download or API key (saved in `apiKeys`) plus the speech language, then hotkey, recording mode (push to talk for a new config), start with Windows and update checks. A click on the hotkey records new keys right there (`bindDictationHotkey` in hotkeys.ts, the same recorder as Settings → Hotkeys). Finish or Skip sets `setupDone`.
-
-### `logger.rs` — Settings → Developer
-Installed as the global `log` backend in `main()`. Use `log::info!` / `log::warn!` / `log::error!` / `log::debug!` everywhere in Rust (not `println!`). While `developerMode` is on, entries go to a 5000-entry ring buffer and are streamed to the main window as `log-entry` events (dependency crates are capped at Info; turning the mode off clears the buffer); the frontend forwards its own console output via the `frontend_log` command. Never log API keys — use `Settings::summary()` / `describe_changes()`, which only say which are set.
-
-`stop_and_transcribe` must always return the recorder to `Ready`, even on errors; failures are reported to the UI with `recorder::notify_error` (`recording-error` event).
-
-### Memory: no WebView while idle
-- `overlay.rs` draws the recording indicator itself on Windows (`windows-sys` layered window, per-pixel alpha, SDF rendering; `mic_sdf` is Lucide's `mic` outline) — no WebView. Other platforms fall back to the WebView overlay `src/overlay.html`.
-- The indicator is out of sight while idle: its window touches the bottom of the primary screen's work area (the screen without the taskbar) and the disc is drawn beyond that edge, so it slides in from behind the taskbar when a dictation starts (or briefly after an error) and slides back out on `Ready`. It is always at the bottom centre. Once fully out, the window is hidden and its timers stop, so it costs no CPU.
-- Each time the indicator starts to appear, it is put above all windows again (`SetWindowPos` with `HWND_TOPMOST`, a warning in the log if it had lost always on top: another program can take that away), and `place()` in the native overlay reads the work area and scale again (`MonitorFromPoint`, `GetMonitorInfoW`, `GetDpiForMonitor`, as Tauri does), so a changed resolution, scale or taskbar is picked up without a restart.
-- `overlay::set_enabled` gates it: `main.rs::sync_overlay` allows it only while `showIndicator` is on and the hotkey is on in the tray. `overlay::set_suppressed` hides it at once while the quick ask window holds its place.
-- `sounds.rs` plays the short cues through the system's `PlaySound` (`sounds` in Basics): start when a recording begins, stop when it ends, cancel when it is thrown away. The WAVs are embedded into the exe and play at 30% of their recorded volume (the samples are scaled once, when a cue first plays); nothing is read from disk, and switched off the module does nothing.
-- The quick ask window is no WebView either: Typr draws it with Slint on a layered window (`ask/native/`), and it exists only while an answer is on screen.
-- Closing the main window destroys it (and its WebView); `show_main_window` re-creates it from `tauri.conf.json` on a separate thread (building windows in event handlers deadlocks on Windows; a flag guards against double rebuilds from quick tray clicks).
-- The page runs under a strict CSP (`tauri.conf.json`): scripts and fonts from the app only (the fonts are in `src/fonts`, so no page waits for the network), styles also `'unsafe-inline'`, images `'self' data:`, media `'self' blob:` (the History player), IPC. New external resources need a CSP entry. `RunEvent::ExitRequested` without a code is prevented, so Typr keeps running in the tray; tray → Exit calls `app.exit(0)`.
-- The tray menu's "Hotkey: On/Off" item unregisters the global shortcut, cancels an unfinished recording and keeps the overlay from appearing (e.g. while gaming). The state is not persisted.
+### `overlay.rs`, `sounds.rs`, `tray.rs`, `single_instance.rs`, `updates.rs`, `links.rs`, `logger.rs`, `autostart.rs`
+- `overlay.rs`: native Windows SDF layered window (`"TyprOverlay"`, thread `"typr-overlay"`, `UpdateLayeredWindow`), `50 dp` indicator + `10 dp` edge offset (`60 dp` window height), `20 dp` disc radius, slides from bottom-center work area above taskbar (`0.22 s` cubic ease-out, `2500 ms` error flash), re-applies `HWND_TOPMOST` and re-reads DPI/work area on each show; gated by `set_enabled` and `set_suppressed`. Non-Windows is a **no-op**.
+- `sounds.rs`: embeds `start.wav`, `stop.wav`, `cancel.wav`, scales 16-bit PCM once to `VOLUME = 0.3`, plays async via `PlaySoundW` (Windows only).
+- `tray.rs`: hidden tool window (class `"typr-tray-window"`, title `"Typr Tray"`, thread `"typr-tray"`, action thread `"typr-tray-actions"`), handles `TaskbarCreated`, selects `icon.ico` frame via `select_ico_frame`, moves window to cursor before `TrackPopupMenuEx` for DPI v2. Clicking update item triggers `app_ops::start_update_install`.
+- `single_instance.rs`: mutex `"Local\com.typr.app.single_instance"`, IPC window class `"typr-single-instance-ipc"` (title = mutex name, `WM_APP + 1`), secondary polls 25 attempts (24 sleeps × `20 ms`) and calls `AllowSetForegroundWindow`.
+- `updates.rs`: checks `neodym121/typr` `releases/latest` (`CHECK_TIMEOUT = 20s`, `DOWNLOAD_TIMEOUT = 600s`). Downloads `Typr_*.msi` to `%TEMP%\typr-update\<name>` (`.msi.part`, checks size + MSI magic `D0 CF 11 E0 A1 B1 1A E1`, safe filename, reuses complete file), writes `apply-update.ps1`, launches hidden `powershell.exe` (`CREATE_NO_WINDOW`) with `TYPR_UPDATE_PID`, `TYPR_UPDATE_MSI`, `TYPR_UPDATE_NEW_EXE`, and `TYPR_UPDATE_OLD_EXE`, runs `msiexec.exe /i "<msi>" /passive /norestart`, relaunches `%ProgramFiles%\Typr\typr.exe` (exit codes `0 | 3010 | 1641`) or old exe, cleans up. Falls back to `links::open` only if no `.msi` asset exists.
+- `links.rs`: `ALLOWED` has 5 prefixes: `updates::RELEASES_PAGE`, `console.groq.com/`, `polza.ai/`, `www.assemblyai.com/`, `aistudio.google.com/` (no Mistral or Exa). `open_web_page` permits `http://` and `https://` without empty host, leading `/`, whitespace, control chars, or `"`.
+- `logger.rs`: `MAX_ENTRIES = 5000`, `ENABLED` defaults `false` (`set_enabled(false)` calls `clear()`), global `set_max_level(Debug)` drops `Trace` everywhere (own targets `typr`, `typr::*`, `typr_lib*` log Debug+, deps capped at Info), always mirrors to stdout/stderr, `IN_LOGGER` guards buffer/events (not console printing), emits `AppEvent::LogEntry`.
+- `autostart.rs`: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `"Typr"`, data `"<exe>" --autostart`; `refresh()` is release-only.
 
 ---
 
-## Development Setup
+## Development Setup & Testing
 
 ### Prerequisites
-- [Rust](https://rustup.rs/) (stable toolchain)
-- [Node.js](https://nodejs.org/) 20+
-- Tauri CLI v2: `npm install` pulls it as a dev dependency
+- [Rust](https://rustup.rs/) (stable toolchain, MSVC on Windows). Nothing else is needed to build or run locally.
 
-### Run in dev mode
-```bash
-npm install
-npm run tauri dev
-```
-
-- Quit the installed Typr from the tray first. Both builds take the same single-instance lock (`com.typr.app`), so the dev build would only focus the installed app's window and exit.
-- Both builds read `%APPDATA%\com.typr.app\config.json`. To keep the dev config apart, set `TYPR_CONFIG_DIR` (debug builds only), e.g. `$env:TYPR_CONFIG_DIR = "$env:TEMP\typr-dev"` in PowerShell.
-- Every log line also prints to the terminal as `[Typr][level][source] message`, with Developer mode on or off.
-- The page runs only inside the Tauri window: in a plain browser (`npm run dev`, port 1420) `getCurrentWindow()` throws at load and the page stays hidden, so UI changes can't be previewed there. The quick ask window can be tried on its own: `typr --ask-demo [empty] [bottom] [ru] [long|code|type] [save]` plays the dot unfolding, questions, answers streaming and follow-ups (`empty`: opened by the quick ask hotkey; `empty type`: the text field opening, dictation into it, closing; `save`: the new-chat plus; a question typed into the field gets a sample answer) (with `TYPR_ASK_SNAPSHOTS=<folder>` it saves frames as PNG, over a dark desktop with `TYPR_ASK_DARK`), and `typr --ask-bench` prints its memory, first-frame time and CPU (use a release build; it spawns `--ask-child` helper processes, and `TYPR_ASK_LAYOUT=static` makes it skip streaming).
-- `TYPR_ASK_PREVIEW="question"` (debug builds) asks that question about the selection in front 4 s after start, without a microphone (`ask::preview`). With `--autostart` and a `TYPR_CONFIG_DIR` config that has `"setupDone": true` the dev build stays in the tray, so the app in front keeps its selection.
-
-### Build for production (Windows)
-```bash
-npm run tauri build
-# Output: src-tauri/target/release/bundle/
-```
-
-### Run Rust tests
-```bash
+### Run & build
+```powershell
 cd src-tauri
-cargo test
+cargo run                       # dev build (opt-level 1, deps opt-level 3 for Slint software renderer)
+cargo build --release --locked  # release binary: src-tauri/target/release/typr.exe
 ```
 
-One module or test: `cargo test --lib cleanup::` or `cargo test --lib test_save_and_load`.
+- Quit any installed Typr from the tray first (both share `Local\com.typr.app.single_instance`).
+- Dev and installed builds share `%APPDATA%\com.typr.app\config.json` unless `TYPR_CONFIG_DIR` is set (debug builds only).
+- All logs print to the terminal as `[Typr][level][source] message` regardless of `developerMode`.
 
-`build.rs` embeds the Common Controls v6 manifest (`windows-app-manifest.xml`) through the linker for every target, so test binaries that link Tauri start on Windows (otherwise `STATUS_ENTRYPOINT_NOT_FOUND`).
+### Debug / standalone flags & env vars
+- `--local-recognition`: internal child worker entrypoint (`local::worker::ARG`).
+- `--autostart`: starts hidden in the tray if `setupDone` is true (`autostart::ARG`).
+- `--ask-demo [empty] [ru] [long|code|type] [save]`: standalone Quick Ask demo (note: there is **no** `bottom` flag).
+- `--ask-bench`: measures Quick Ask memory, first-frame time, and CPU (use release build; spawns `--ask-child`).
+- `TYPR_ASK_SNAPSHOTS=<dir>`: writes PNGs in demo/bench (and exits early instead of waiting 60 s).
+- `TYPR_ASK_DARK`: renders snapshot backdrop dark (`#12`) instead of the `#3a`/`#44` checkerboard.
+- `TYPR_ASK_LAYOUT=static`: skips streaming in `--ask-bench` (and stops early after `bench-long.png` when any value is set).
+- `TYPR_ASK_PREVIEW="<question>"` (debug only): asks about the foreground selection 4 s after startup.
+- `TYPR_TEST_WAV=<path>`: 16 kHz mono WAV for the ignored `local_recognition` integration test.
 
-### Check the frontend
-`npx tsc` (strict, unused locals and parameters are errors). There are no frontend tests or linters. `npm run build` (tsc + Vite, `index.html` and `src/overlay.html` as two pages) is Tauri's `beforeBuildCommand`, so a type error fails the installer build in CI.
+### Tests
+```powershell
+cd src-tauri
+cargo test                                         # 192 unit tests (169 backend + 23 UI/native, incl. offscreen Slint renders)
+cargo test --lib cleanup::                         # single module
+cargo test --test local_recognition -- --ignored --nocapture  # real Vulkan/CPU worker test
+```
+
+`build.rs` embeds `windows-app-manifest.xml` (Common Controls v6) on MSVC Windows for every target including tests.
 
 ---
 
 ## CI / Release
 
-The GitHub Actions workflow (`.github/workflows/build.yml`) runs on:
-- **Manual dispatch** from the Actions tab
-- **Tag push** matching `v*` (e.g. `v0.2.0`)
+`.github/workflows/build.yml` runs on `windows-latest` on manual dispatch or `v*` tag push (run name `typr <ref>`):
+1. Installs stable Rust (`dtolnay/rust-toolchain@stable`), reads version from `src-tauri/Cargo.toml`.
+2. Runs `cargo build --release --locked --manifest-path src-tauri/Cargo.toml`.
+3. Finds or installs WiX Toolset (`choco install wixtoolset`), runs `candle.exe` / `light.exe` on `src-tauri/wix/Typr.wxs` → `out/Typr_<version>_x64.msi`.
+4. Copies `typr.exe` → `out/Typr_<version>_x64_portable.exe`.
+5. Uploads artifact `typr-<version>` containing both files.
+6. On `refs/tags/v*`, publishes a GitHub Release via `softprops/action-gh-release@v2` with both files attached.
 
-The run is named `typr <tag>` (e.g. `typr v3.3.1`) and runs on `windows-latest` (Node 20, `npm ci`, the stable Rust toolchain, `tauri-apps/tauri-action`). It produces one artifact, `typr-<version>` (a zip), with two files at its root: the MSI installer and the portable executable (`Typr_<version>_x64_portable.exe`, the built `typr.exe` itself). Only the MSI bundle is built (`--bundles msi`).
-
-**To cut a release:**
+**Cut a release:** bump version in `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` (`typr` package), `README.md`, and `README.ru.md` (plus the Slint badge if Slint's minor version changed), commit ending with `(vX.Y.Z)`, then:
 ```bash
-git tag v0.x.0
-git push origin v0.x.0
+git tag v4.x.y
+git push origin v4.x.y
 ```
-
-The version bump goes into the commit with the change, whose title ends with `(vX.Y.Z)`. It changes `package.json`, `package-lock.json` (two places), `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` (the `typr` package), `src-tauri/tauri.conf.json`, the `#version-text` placeholder in `index.html` and the tag example in both READMEs. The update check compares the Cargo version with the latest release tag.
 
 ---
 
 ## AI Agent Guidelines
 
-- **Frontend changes** (UI, styles, overlay): edit files in `src/`. The Tauri webview reloads automatically in dev mode.
-- **Backend changes** (audio, transcription, settings): edit files in `src-tauri/src/`. Rust is compiled; always run `cargo check` after edits.
-- **Adding a new transcription engine**: create a new `transcribe_<name>.rs` module, add it to `lib.rs` and add an `Engine` variant in `settings.rs`; the compiler then points at the matches to extend (`Engine::label`, `ApiKeys::engine`, and `transcribe`, `upload_format`, `warm_up_connections` in `recorder.rs`). The tray lists `Engine::ALL` by itself. Its key goes into `ApiKeys` (field, `all()`) and `SERVICES` in `apikeys.ts`. In the UI: its segment (`data-engine`) and its settings panel (`data-engine-panel`) in `index.html`, which `setEngine` in `main.ts` picks up, `EngineId`/`ENGINES` in `setup.ts`, strings in `i18n.ts`.
-- **`main.rs` is the hub**: `AppState` (the settings under a mutex, the config dir, the recorder, push-to-talk / hotkey-on / hotkeys-paused flags, the last dictation with its target window, the found update), every `#[tauri::command]` (29 in `generate_handler!` — besides the feature commands below: `get_settings`, `list_microphones`, `get_recording_state`, `toggle_recording`, `get_hotkey_enabled`, `get_autostart`, `set_autostart`, `get_update`, `check_for_updates`, `open_link`, `get_logs`, `clear_logs`), the tray, hotkey registration and `apply_settings`. Every settings change, from the window or the tray, goes through `apply_settings`: it re-registers the hotkey (rolling back to the old keys and returning the error when registration fails), saves `config.json`, logs the masked diff, tells `LocalEngine`, moves the history limit, closes the ask window when quick ask is switched off, checks for updates at once when `checkUpdates` turns on, and updates the overlay and the tray. A setting that must take effect at once is handled there. Setup order: history init + its folder watcher, the retired-model removal, `restore_runtime`, `autostart::refresh`, the ask settings hook, the tray, `overlay::create` + `sync_overlay`, hotkey registration, the window (unless `--autostart` with the setup done), update checks, the `TYPR_ASK_PREVIEW` hook.
-- **One settings object in the UI**: `currentSettings` in `main.ts`, typed by a TS `Settings` interface that mirrors the Rust struct's camelCase JSON. `local.ts`, `postprocess.ts`, `quickask.ts`, `selectedit.ts`, `history.ts`, `apikeys.ts`, `hotkeys.ts` and `setup.ts` reach it through a host object (`settings()`, `save()`) and declare only the fields they use. Every control change sends the whole object to `save_settings`; there is no Save button.
-- **Settings changes**: in `settings.rs` the field (`#[serde(rename = "camelCase")]`), `Default`, `summary()`, `describe_changes()` (a new API key goes into `ApiKeys`, whose changes are logged masked) and the tests; `apply_settings` if it must take effect at once; in the UI the TS interface, the control in `index.html`, `bind(...)` and `fillForm()` in `main.ts`, and both dictionaries in `i18n.ts`.
-- **Docs in step**: a feature change also updates this file, the feature lists in `README.md` and `README.ru.md` (the same text in Russian) and the strings in both languages. `docs/polza-ai-reference.md` has Polza.AI API notes (in Russian).
-- **Never hardcode API keys.** They are stored in `config.json` in the user's app data directory, not in the source tree.
-- **Do not commit** `node_modules/`, `dist/`, or `src-tauri/target/`. These are covered by `.gitignore`.
-- **Prefer async Tauri commands** for any operation that touches the network or filesystem from Rust.
-- After any Rust change, verify with: `cd src-tauri && cargo test`
+- **Rust/UI edits**: backend lives in `src-tauri/src/`, Slint UI in `src-tauri/ui/`. Verify with `cd src-tauri && cargo test` (or `cargo check` for quick iterations); do not forget `src-tauri/Cargo.lock` stays locked in CI.
+- **Adding a transcription engine**: create `src-tauri/src/transcribe_<name>.rs`, declare it in `lib.rs`, extend `Engine` in `settings.rs` (compiler guides `Engine::label`, `ApiKeys::engine`, `recorder.rs` matches, `history::model_label` at `history.rs:85-98`, `tray` uses `Engine::ALL`), add key to `ApiKeys`, update `settings.rs` `summary()`/`describe_changes()` for any per-engine fields, extend `ui/pages/engine.slint`, `ui/overlays/setup.slint`, `main_window/controller.rs`, and `ui_text.rs` (EN + RU).
+- **Adding a setting**: add camelCase field + `Default` + `summary()`/`describe_changes()` + tests in `settings.rs`; wire immediate effects in `app_ops::apply_settings`; expose property/callback in `.slint`, bind/sync in `main_window/controller.rs`, add EN+RU keys in `ui_text.rs` (and `ui/components/i18n.slint` + `main_window/strings.rs` if static).
+- **Changing UI strings**: `ui_text.rs` must stay **sorted** (binary search!) with matching EN and RU key sets (currently 312 each). Keep `ui/components/i18n.slint` and `main_window/strings.rs` in lockstep (178 properties).
+- **Updating Slint**: bump `=1.19.1` on all four crates together (`slint-build`, `slint`, `i-slint-core`, `i-slint-common`) and re-verify all **3** internal hooks (`set_mouse_cursor`, `markdown::styled` transmute test, `BackendMouseEvent::Wheel`).
+- **Logging & secrets**: use `log::*` (not `println!`). Never hardcode or log API keys.
+- **Docs in step**: keep this file, `README.md`, and `README.ru.md` updated on feature changes; check `docs/polza-ai-reference.md` for Polza API specifics.
+- **Do not commit** `src-tauri/target/`, logs, or `релизы/` (check `.gitignore` / `src-tauri/.gitignore`).
+
+### Known contradictions & stale comments in the repo
+Keep these in mind when reading code so they don't mislead you:
+- `Cargo.toml:44` / `app_ops.rs:493-500` / `audio.rs:248-259`: `symphonia` omits `opus` and `webm`/Matroska despite `.opus`/`.webm` being accepted; for `Local`/`Polza`, `.flac`/`.m4a`/`.mp4`/`.ogg`/`.oga`/`.webm` are not converted and fail in `recorder::transcribe_file`.
+- `audio.rs:101`: input capture callback always requests `&[f32]` without branching on `format.sample_format()`.
+- `recorder.rs:345-374`: `translate` and `noThink` do **not** run when `postProcess.enabled` is `false` (despite `PostProcess::uses_model()` and comments claiming they do); conversely, `app_ops::postprocess_history_entry` calls `postprocess::process` directly even when `enabled == false`.
+- `app_ops.rs:805-832, 906-921, 1042-1049`: `register_ask_hotkey` checks conflicts only against `dictation` (not `select_edit` or `post_process`); `register_select_edit_hotkey` checks `dictation` & `ask` (not `post_process`); disabled slots still block conflicts.
+- `settings.rs:245-251`: `OLD_KEY_PLACES` migrates only 5 providers (not `mistral` or `selectEdit`).
+- `ask/stream.rs:348-350` vs `653-654` / `315` vs `596`: `test_no_think` detects `<thinking>` and `reasoning_details` (4 OpenAI fields, 120 s client), while streaming checks 3 fields (no `reasoning_details`) and `ThinkFilter` only strips `<think>`.
+- `ask/mod.rs:671-692`: `MAX_SEARCHES = 3` is checked after each round's call loop, so multi-call rounds can exceed 3.
+- `main_window/controller.rs:2021-2038`: `on_nothink_result` clears `state.testing = false` even when `revision` mismatches.
+- `ui/pages/basics.slint:20`: `update-ready-to-download` is written by the controller but never read in `.slint`.
+- `ui_text.rs`: **15** unused keys (`ask.reasoningEdit`, `developer.emptyHint`, `developer.noMatchHint`, `history.copy`, `history.delete`, `history.deleteFailed`, `history.loadFailed`, `history.pause`, `history.play`, `history.postprocess`, `history.seek`, `local.unavailable.cpu`, `local.unavailable.vulkan`, `post.translateTo`, `recording.hotkeyChange`). Additionally, 12 `Strings` properties (`window-minimize`, `window-close`, `local-delete`, plus `lang`, `status-recording`, `status-transcribing`, `status-error`, `status-hotkey-off`, `status-hotkey-off-hint`, `status-fallback`, `general-updates-open`, `post-custom-hint`) have zero `Strings.*` reads in `.slint`.
+- Stale comments / dead constants from before the Slint migration or earlier versions: `Cargo.toml:38-40` (claims Slint draws the overlay and only two internal hooks exist), `local/mod.rs:39,42` & `history.rs:23` (dead Tauri event constants), `main_window/platform.rs:4` (`#3d3d3a`, actual border `#31302e`), `main_window/mod.rs:300` (`"11 flags"`, actual 16), `ui/main.slint:2` (omits `JetBrains Mono`), `overlay.rs:124,257` (`General` vs Basics; `src/icons/mic.svg`), `local/mod.rs:12-13` (says runtime stays loaded once used; it exits with the worker child), `ui/components/{i18n,theme,widgets,model_picker}.slint` & `ui/ask.slint:7,98` & `ui_text.rs:1,271,586` & `ui/components/i18n.slint:99` & `ask/native/{view,markdown,demo}.rs` & `main_window/controller.rs:2,4705` (old `src/*.ts`, WebView, `global shortcuts`, or `"every dictation"` translation text), `app_ops.rs:123,205,839,891,899,904,948,1040` (`General`, `engine-changed`, `global shortcut`), `keyboard.rs`/`mouse.rs:2`/`modifier_hotkey.rs` (`global shortcut plugin`, missing slots), `logger.rs:6,69` (`log-entry` / frontend logs), `history.rs:60,372` (`"12.wav"`, `history-changed`), `recorder.rs:87-88,302-303,361,473` (omitted warm-up targets, `no post-processing`, normally unreachable `"Translation"` label, says window converts MP3/Opus), `settings.rs:106,150-151,218,390-391`, `postprocess.rs:1-3,557-561`, `transcribe_assemblyai.rs:2` (says WAV, actual FLAC), `cleanup.rs:93-95 vs 101` (self-contradicting comment on period placement), `ask/mod.rs:177` (says `main.rs` keeps the settings; `AppInner` holds them, `main.rs:71` registers the reader closure).
