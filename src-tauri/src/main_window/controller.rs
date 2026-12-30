@@ -17,6 +17,7 @@ use crate::app_ops::{self, UploadError};
 use crate::audio;
 use crate::history;
 use crate::local::catalog::Backend;
+use crate::local::tiny_catalog;
 use crate::local::{DownloadProgress, LocalStatus};
 use crate::logger::{self, LogEntry};
 use crate::main_window::audio_player::{AudioPlayer, PlaybackState};
@@ -325,6 +326,33 @@ fn language_name(lang: &str, code: &str) -> String {
         Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
         None => String::new(),
     }
+}
+
+fn format_tiny_size(lang: &str, bytes: u64) -> String {
+    let mib = bytes as f64 / (1024.0 * 1024.0);
+    let gib = bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+    if gib >= 1.0 {
+        let n = format!("{:.2}", gib);
+        tf(lang, "local.gb", &[("n", &n)])
+    } else {
+        let n = format!("{:.1}", mib);
+        tf(lang, "local.mb", &[("n", &n)])
+    }
+}
+
+fn format_tiny_progress(lang: &str, progress: &DownloadProgress, pack_size: u64) -> String {
+    if progress.state == "installing" {
+        return t(lang, "tiny.verifying");
+    }
+    let total = progress.total.filter(|&t| t > 0).unwrap_or(pack_size);
+    tf(
+        lang,
+        "local.progressSize",
+        &[
+            ("done", &format_tiny_size(lang, progress.downloaded)),
+            ("total", &format_tiny_size(lang, total)),
+        ],
+    )
 }
 
 fn format_size(lang: &str, bytes: u64) -> String {
@@ -658,10 +686,17 @@ pub struct Controller {
     log_copy_flash_gen: u64,
 
     // Local recognition
+    local_subtab: i32,
     local_status: Option<LocalStatus>,
     downloads: HashMap<String, DownloadProgress>,
     local_errors: HashMap<String, String>,
     confirming_delete: HashSet<String>,
+    tiny_search: String,
+    tiny_filter: i32,
+    tiny_selected: HashSet<String>,
+    tiny_confirm_batch_delete: bool,
+    tiny_confirm_batch_gen: u64,
+    tiny_model: Option<Rc<VecModel<ui::TinyPackItem>>>,
 
     // Language model pickers
     pickers: HashMap<PickerSection, PickerState>,
@@ -703,6 +738,7 @@ pub struct Controller {
 impl Controller {
     pub fn new(app: AppHandle, ui: ui::MainWindow, win: Rc<NativeMainWindow>) -> Self {
         let settings = app.settings();
+        let local_subtab = if tiny_catalog::is_tiny_id(&settings.local_model) { 1 } else { 0 };
         let audio_player = AudioPlayer::new(|| {
             super::post(|ctrl| ctrl.on_playback_ended());
         });
@@ -733,10 +769,17 @@ impl Controller {
             log_search: String::new(),
             log_copy_label: String::new(),
             log_copy_flash_gen: 0,
+            local_subtab,
             local_status: None,
             downloads: HashMap::new(),
             local_errors: HashMap::new(),
             confirming_delete: HashSet::new(),
+            tiny_search: String::new(),
+            tiny_filter: 0,
+            tiny_selected: HashSet::new(),
+            tiny_confirm_batch_delete: false,
+            tiny_confirm_batch_gen: 0,
+            tiny_model: None,
             pickers: HashMap::from([
                 (PickerSection::Post, PickerState::default()),
                 (PickerSection::Ask, PickerState::default()),
@@ -2436,10 +2479,33 @@ impl Controller {
     }
 
     fn is_local_model_installed(&self, id: &str) -> bool {
-        self.local_status
-            .as_ref()
-            .and_then(|s| s.models.iter().find(|m| m.id == id))
+        let Some(status) = self.local_status.as_ref() else {
+            return false;
+        };
+        if let Some(pack_id) = tiny_catalog::strip_prefix(id) {
+            return status
+                .tiny_packs
+                .iter()
+                .find(|p| p.id == pack_id)
+                .is_some_and(|p| p.installed);
+        }
+        status
+            .models
+            .iter()
+            .find(|m| m.id == id)
             .is_some_and(|m| m.installed)
+    }
+
+    fn first_installed_local_model(&self) -> Option<String> {
+        let status = self.local_status.as_ref()?;
+        if let Some(model) = status.models.iter().find(|m| m.installed) {
+            return Some(model.id.clone());
+        }
+        status
+            .tiny_packs
+            .iter()
+            .find(|p| p.installed)
+            .map(|p| tiny_catalog::model_key(&p.id))
     }
 
     fn render_local(&mut self) {
@@ -2581,6 +2647,462 @@ impl Controller {
         if self.setup_open {
             self.render_setup();
         }
+        self.render_tiny();
+    }
+
+    fn render_tiny(&mut self) {
+        let Some(status) = self.local_status.clone() else {
+            return;
+        };
+        let lang = self.lang.clone();
+        self.ui.set_local_subtab_index(self.local_subtab);
+        self.ui
+            .set_universal_count_text(status.models.len().to_string().into());
+        self.ui
+            .set_tiny_total_count_text(tiny_catalog::PACKS.len().to_string().into());
+        self.ui.set_tiny_auto_detect(self.settings.tiny_auto_detect);
+
+        let installed_ids: HashSet<&str> = status
+            .tiny_packs
+            .iter()
+            .filter(|p| p.installed)
+            .map(|p| p.id.as_str())
+            .collect();
+        let installed_bytes: u64 = tiny_catalog::PACKS
+            .iter()
+            .filter(|p| installed_ids.contains(p.id))
+            .map(|p| p.size)
+            .sum();
+        let installed_count = installed_ids.len();
+        let total_count = tiny_catalog::PACKS.len();
+        let available_count = total_count.saturating_sub(installed_count);
+        self.ui.set_tiny_installed_summary(
+            tf(
+                &lang,
+                "tiny.installedSummary",
+                &[
+                    ("n", &installed_count.to_string()),
+                    ("total", &total_count.to_string()),
+                    ("size", &format_tiny_size(&lang, installed_bytes)),
+                ],
+            )
+            .into(),
+        );
+        self.ui.set_tiny_filter_index(self.tiny_filter);
+        self.ui.set_tiny_count_all(total_count.to_string().into());
+        self.ui
+            .set_tiny_count_installed(installed_count.to_string().into());
+        self.ui
+            .set_tiny_count_available(available_count.to_string().into());
+
+        let has_tiny_error = self
+            .local_errors
+            .keys()
+            .any(|k| k.starts_with(tiny_catalog::TINY_PREFIX) || k.starts_with("tiny-helper:"));
+        self.ui.set_tiny_error_banner(
+            if has_tiny_error {
+                t(&lang, "tiny.errorBanner")
+            } else {
+                String::new()
+            }
+            .into(),
+        );
+
+        let query = self.tiny_search.trim().to_string();
+        let chosen = self.settings.local_model.clone();
+        let mut items = Vec::new();
+        let mut visible_selectable = false;
+
+        for spec in tiny_catalog::PACKS {
+            let installed = installed_ids.contains(spec.id);
+            if self.tiny_filter == 1 && !installed {
+                continue;
+            }
+            if self.tiny_filter == 2 && installed {
+                continue;
+            }
+            if !spec.matches_query(&query) {
+                continue;
+            }
+            let key = tiny_catalog::model_key(spec.id);
+            let progress = self.downloads.get(&key).cloned();
+            let (downloading, installing, indeterminate, progress_val, progress_str) =
+                match &progress {
+                    Some(p) => {
+                        let installing = p.state == "installing";
+                        let downloading = p.state == "downloading";
+                        let share = p
+                            .total
+                            .filter(|&t| t > 0)
+                            .map(|t| (p.downloaded as f64 / t as f64).min(1.0) as f32)
+                            .unwrap_or(0.0);
+                        (
+                            downloading,
+                            installing,
+                            installing || p.total.is_none(),
+                            if installing { 1.0 } else { share },
+                            format_tiny_progress(&lang, p, spec.size),
+                        )
+                    }
+                    None => (false, false, false, 0.0, String::new()),
+                };
+            if !downloading && !installing {
+                visible_selectable = true;
+            }
+            let error = self
+                .local_errors
+                .get(&key)
+                .map(|e| tf(&lang, "local.downloadError", &[("error", e)]))
+                .unwrap_or_default();
+            items.push(ui::TinyPackItem {
+                id: spec.id.into(),
+                name: spec.display_name(&lang).into(),
+                size_text: format_tiny_size(&lang, spec.size).into(),
+                selected: self.tiny_selected.contains(spec.id),
+                installed,
+                is_default: installed && chosen == key,
+                downloading,
+                installing,
+                indeterminate,
+                progress: progress_val,
+                progress_text: progress_str.into(),
+                confirming_delete: self.confirming_delete.contains(&key),
+                error: error.into(),
+            });
+        }
+
+        if let Some(model) = self.tiny_model.as_ref() {
+            if model.row_count() == items.len() {
+                for (idx, item) in items.into_iter().enumerate() {
+                    model.set_row_data(idx, item);
+                }
+            } else {
+                model.set_vec(items);
+            }
+        } else {
+            let model = Rc::new(VecModel::from(items));
+            self.tiny_model = Some(model.clone());
+            self.ui.set_tiny_packs(ModelRc::from(model));
+        }
+
+        self.ui.set_tiny_can_select_visible(visible_selectable);
+        self.ui
+            .set_tiny_can_clear_selection(!self.tiny_selected.is_empty());
+
+        let empty_text = if self.tiny_filter == 1 && query.is_empty() {
+            t(&lang, "tiny.emptyInstalled")
+        } else if self.tiny_filter == 2 && query.is_empty() {
+            t(&lang, "tiny.emptyAllInstalled")
+        } else {
+            t(&lang, "tiny.emptySearch")
+        };
+        self.ui.set_tiny_empty_text(empty_text.into());
+
+        let mut sel_dl_count = 0usize;
+        let mut sel_dl_bytes = 0u64;
+        let mut sel_del_count = 0usize;
+        for id in &self.tiny_selected {
+            if let Some(spec) = tiny_catalog::pack(id) {
+                let key = tiny_catalog::model_key(id);
+                if installed_ids.contains(spec.id) {
+                    sel_del_count += 1;
+                } else if !self.downloads.contains_key(&key) {
+                    sel_dl_count += 1;
+                    sel_dl_bytes += spec.size;
+                }
+            }
+        }
+        let active_tiny_downloads = self
+            .downloads
+            .keys()
+            .filter(|k| k.starts_with(tiny_catalog::TINY_PREFIX))
+            .count();
+        let remaining_bytes: u64 = tiny_catalog::PACKS
+            .iter()
+            .filter(|p| {
+                !installed_ids.contains(p.id)
+                    && !self.downloads.contains_key(&tiny_catalog::model_key(p.id))
+            })
+            .map(|p| p.size)
+            .sum();
+
+        let (batch_info, dl_btn, del_btn, all_btn, show_cancel) =
+            if sel_dl_count > 0 || sel_del_count > 0 {
+                let info = if sel_dl_count > 0 && sel_del_count > 0 {
+                    tf(
+                        &lang,
+                        "tiny.batchInfoBoth",
+                        &[
+                            ("dl", &sel_dl_count.to_string()),
+                            ("size", &format_tiny_size(&lang, sel_dl_bytes)),
+                            ("del", &sel_del_count.to_string()),
+                        ],
+                    )
+                } else if sel_dl_count > 0 {
+                    tf(
+                        &lang,
+                        "tiny.batchInfoDownload",
+                        &[
+                            ("dl", &sel_dl_count.to_string()),
+                            ("size", &format_tiny_size(&lang, sel_dl_bytes)),
+                        ],
+                    )
+                } else {
+                    tf(
+                        &lang,
+                        "tiny.batchInfoDelete",
+                        &[("del", &sel_del_count.to_string())],
+                    )
+                };
+                let dl_txt = if sel_dl_count > 0 {
+                    t(&lang, "tiny.batchDownloadSelected")
+                } else {
+                    String::new()
+                };
+                let del_txt = if sel_del_count > 0 {
+                    if self.tiny_confirm_batch_delete {
+                        t(&lang, "local.confirmDelete")
+                    } else {
+                        tf(
+                            &lang,
+                            "tiny.batchDeleteSelected",
+                            &[("n", &sel_del_count.to_string())],
+                        )
+                    }
+                } else {
+                    String::new()
+                };
+                (info, dl_txt, del_txt, String::new(), false)
+            } else if active_tiny_downloads > 0 {
+                (
+                    tf(
+                        &lang,
+                        "tiny.downloadingCount",
+                        &[("n", &active_tiny_downloads.to_string())],
+                    ),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    true,
+                )
+            } else if remaining_bytes > 0 {
+                (
+                    t(&lang, "tiny.batchNone"),
+                    String::new(),
+                    String::new(),
+                    tf(
+                        &lang,
+                        "tiny.batchDownloadAll",
+                        &[("size", &format_tiny_size(&lang, remaining_bytes))],
+                    ),
+                    false,
+                )
+            } else {
+                (
+                    t(&lang, "tiny.emptyAllInstalled"),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    false,
+                )
+            };
+
+        self.ui.set_tiny_batch_info(batch_info.into());
+        self.ui.set_tiny_batch_download_text(dl_btn.into());
+        self.ui.set_tiny_batch_delete_text(del_btn.into());
+        self.ui.set_tiny_batch_all_text(all_btn.into());
+        self.ui.set_tiny_show_cancel_all(show_cancel);
+    }
+
+    fn tiny_toggle_pack(&mut self, id: &str) {
+        self.tiny_confirm_batch_delete = false;
+        if !self.tiny_selected.insert(id.to_string()) {
+            self.tiny_selected.remove(id);
+        }
+        self.render_tiny();
+    }
+
+    fn tiny_select_visible(&mut self) {
+        let Some(status) = self.local_status.as_ref() else {
+            return;
+        };
+        let installed_ids: HashSet<&str> = status
+            .tiny_packs
+            .iter()
+            .filter(|p| p.installed)
+            .map(|p| p.id.as_str())
+            .collect();
+        let query = self.tiny_search.trim().to_string();
+        self.tiny_confirm_batch_delete = false;
+        for spec in tiny_catalog::PACKS {
+            let installed = installed_ids.contains(spec.id);
+            if self.tiny_filter == 1 && !installed {
+                continue;
+            }
+            if self.tiny_filter == 2 && installed {
+                continue;
+            }
+            if !spec.matches_query(&query) {
+                continue;
+            }
+            if !self.downloads.contains_key(&tiny_catalog::model_key(spec.id)) {
+                self.tiny_selected.insert(spec.id.to_string());
+            }
+        }
+        self.render_tiny();
+    }
+
+    fn tiny_batch_download(&mut self) {
+        let Some(status) = self.local_status.as_ref() else {
+            return;
+        };
+        let installed_ids: HashSet<&str> = status
+            .tiny_packs
+            .iter()
+            .filter(|p| p.installed)
+            .map(|p| p.id.as_str())
+            .collect();
+        let ids: Vec<String> = self
+            .tiny_selected
+            .iter()
+            .filter(|id| !installed_ids.contains(id.as_str()))
+            .cloned()
+            .collect();
+        for id in &ids {
+            self.local_errors.remove(&tiny_catalog::model_key(id));
+        }
+        let include_lid = self.settings.tiny_auto_detect;
+        self.app.local_engine().download_tiny_packs(&ids, include_lid);
+        self.refresh_local();
+    }
+
+    fn tiny_download_all(&mut self) {
+        let Some(status) = self.local_status.as_ref() else {
+            return;
+        };
+        let ids: Vec<String> = status
+            .tiny_packs
+            .iter()
+            .filter(|p| !p.installed)
+            .map(|p| p.id.clone())
+            .collect();
+        for id in &ids {
+            self.local_errors.remove(&tiny_catalog::model_key(id));
+        }
+        let include_lid = self.settings.tiny_auto_detect;
+        self.app.local_engine().download_tiny_packs(&ids, include_lid);
+        self.refresh_local();
+    }
+
+    fn tiny_retry_failed(&mut self) {
+        let failed: Vec<String> = self
+            .local_errors
+            .keys()
+            .filter_map(|k| tiny_catalog::strip_prefix(k).map(str::to_string))
+            .collect();
+        let include_lid = self.settings.tiny_auto_detect;
+        for id in &failed {
+            self.local_errors.remove(&tiny_catalog::model_key(id));
+        }
+        self.local_errors.retain(|k, _| !k.starts_with("tiny-helper:"));
+        if !failed.is_empty() {
+            self.app.local_engine().download_tiny_packs(&failed, include_lid);
+        } else {
+            self.app.local_engine().fetch_missing_tiny_helpers(include_lid);
+        }
+        self.refresh_local();
+    }
+
+    fn tiny_delete_pack_clicked(&mut self, id: &str) {
+        let key = tiny_catalog::model_key(id);
+        if self.confirming_delete.remove(&key) {
+            let app = self.app.clone();
+            let id_owned = id.to_string();
+            let key_owned = key.clone();
+            crate::app::spawn(async move {
+                let result = crate::app::spawn_blocking(move || app.local_engine().delete_tiny_pack(&id_owned))
+                    .await
+                    .map_err(|e| format!("Task stopped: {}", e))
+                    .and_then(|r| r);
+                super::post(move |ctrl| ctrl.finish_local_delete(key_owned, result));
+            });
+        } else {
+            self.confirming_delete.insert(key.clone());
+            self.render_tiny();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(3000));
+                super::post(move |ctrl| {
+                    if ctrl.confirming_delete.remove(&key) {
+                        ctrl.render_tiny();
+                    }
+                });
+            });
+        }
+    }
+
+    fn tiny_batch_delete_clicked(&mut self) {
+        let Some(status) = self.local_status.as_ref() else {
+            return;
+        };
+        let installed_ids: HashSet<&str> = status
+            .tiny_packs
+            .iter()
+            .filter(|p| p.installed)
+            .map(|p| p.id.as_str())
+            .collect();
+        let ids: Vec<String> = self
+            .tiny_selected
+            .iter()
+            .filter(|id| installed_ids.contains(id.as_str()))
+            .cloned()
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        if !self.tiny_confirm_batch_delete {
+            self.tiny_confirm_batch_delete = true;
+            self.tiny_confirm_batch_gen += 1;
+            let gen = self.tiny_confirm_batch_gen;
+            self.render_tiny();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(3000));
+                super::post(move |ctrl| {
+                    if ctrl.tiny_confirm_batch_gen == gen && ctrl.tiny_confirm_batch_delete {
+                        ctrl.tiny_confirm_batch_delete = false;
+                        ctrl.render_tiny();
+                    }
+                });
+            });
+            return;
+        }
+        self.tiny_confirm_batch_delete = false;
+        let app = self.app.clone();
+        let ids_owned = ids.clone();
+        crate::app::spawn(async move {
+            let result = crate::app::spawn_blocking(move || app.local_engine().delete_tiny_packs(&ids_owned))
+                .await
+                .map_err(|e| format!("Task stopped: {}", e))
+                .and_then(|r| r);
+            super::post(move |ctrl| {
+                if let Err(err) = result {
+                    if let Some(first) = ids.first() {
+                        ctrl.local_errors.insert(tiny_catalog::model_key(first), err);
+                    }
+                } else {
+                    for id in &ids {
+                        ctrl.tiny_selected.remove(id);
+                    }
+                }
+                ctrl.refresh_local();
+                if !ctrl.is_local_model_installed(&ctrl.settings.local_model) {
+                    if let Some(next) = ctrl.first_installed_local_model() {
+                        ctrl.settings.local_model = next;
+                        ctrl.save_quietly();
+                        ctrl.render_local();
+                    }
+                }
+            });
+        });
     }
 
     fn local_start(
@@ -2631,6 +3153,17 @@ impl Controller {
                     self.settings.local_model = id.to_string();
                     self.save_quietly();
                 }
+            } else if let Some(pack_id) = tiny_catalog::strip_prefix(&progress.key) {
+                self.tiny_selected.remove(pack_id);
+                if let Some(status) = self.local_status.as_mut() {
+                    if let Some(pack) = status.tiny_packs.iter_mut().find(|p| p.id == pack_id) {
+                        pack.installed = true;
+                    }
+                }
+                if !self.is_local_model_installed(&self.settings.local_model) {
+                    self.settings.local_model = progress.key.clone();
+                    self.save_quietly();
+                }
             }
         }
         self.refresh_local();
@@ -2670,16 +3203,18 @@ impl Controller {
         if let Err(error) = result {
             self.local_errors.insert(key.clone(), error);
         }
-        let deleted_id = key.strip_prefix("model:").map(|s| s.to_string());
+        let deleted_model = key
+            .strip_prefix("model:")
+            .map(str::to_string)
+            .or_else(|| tiny_catalog::is_tiny_id(&key).then(|| key.clone()));
+        if let Some(pack_id) = tiny_catalog::strip_prefix(&key) {
+            self.tiny_selected.remove(pack_id);
+        }
         self.refresh_local();
-        if let Some(id) = deleted_id {
+        if let Some(id) = deleted_model {
             if self.settings.local_model == id {
-                if let Some(other) = self
-                    .local_status
-                    .as_ref()
-                    .and_then(|s| s.models.iter().find(|m| m.installed))
-                {
-                    self.settings.local_model = other.id.clone();
+                if let Some(other) = self.first_installed_local_model() {
+                    self.settings.local_model = other;
                     self.save_quietly();
                 }
             }
@@ -4241,6 +4776,93 @@ pub fn bind_callbacks(ui: &ui::MainWindow) {
     });
     ui.on_local_backend_changed(move |index| {
         super::post(move |ctrl| ctrl.on_local_backend_changed(index));
+    });
+    ui.on_local_subtab_changed(move |index| {
+        super::post(move |ctrl| {
+            ctrl.local_subtab = index;
+            ctrl.render_tiny();
+        });
+    });
+    ui.on_tiny_search_changed(move |query| {
+        let query = query.to_string();
+        super::post(move |ctrl| {
+            ctrl.tiny_search = query;
+            ctrl.render_tiny();
+        });
+    });
+    ui.on_tiny_filter_changed(move |index| {
+        super::post(move |ctrl| {
+            ctrl.tiny_filter = index;
+            ctrl.tiny_confirm_batch_delete = false;
+            ctrl.render_tiny();
+        });
+    });
+    ui.on_tiny_select_visible(move || {
+        super::post(|ctrl| ctrl.tiny_select_visible());
+    });
+    ui.on_tiny_clear_selection(move || {
+        super::post(|ctrl| {
+            ctrl.tiny_selected.clear();
+            ctrl.tiny_confirm_batch_delete = false;
+            ctrl.render_tiny();
+        });
+    });
+    ui.on_tiny_toggle_pack(move |id| {
+        let id = id.to_string();
+        super::post(move |ctrl| ctrl.tiny_toggle_pack(&id));
+    });
+    ui.on_tiny_download_pack(move |id| {
+        let id = id.to_string();
+        super::post(move |ctrl| {
+            let key = tiny_catalog::model_key(&id);
+            let include_lid = ctrl.settings.tiny_auto_detect;
+            let pack_id = id.clone();
+            ctrl.local_start(&key, |engine| engine.download_tiny_pack(&pack_id, include_lid));
+        });
+    });
+    ui.on_tiny_make_default(move |id| {
+        let id = id.to_string();
+        super::post(move |ctrl| {
+            ctrl.settings.local_model = tiny_catalog::model_key(&id);
+            ctrl.save_quietly();
+            ctrl.render_local();
+        });
+    });
+    ui.on_tiny_delete_pack(move |id| {
+        let id = id.to_string();
+        super::post(move |ctrl| ctrl.tiny_delete_pack_clicked(&id));
+    });
+    ui.on_tiny_batch_download(move || {
+        super::post(|ctrl| ctrl.tiny_batch_download());
+    });
+    ui.on_tiny_batch_delete(move || {
+        super::post(|ctrl| ctrl.tiny_batch_delete_clicked());
+    });
+    ui.on_tiny_download_all(move || {
+        super::post(|ctrl| ctrl.tiny_download_all());
+    });
+    ui.on_tiny_cancel_all(move || {
+        super::post(|ctrl| {
+            ctrl.app.local_engine().cancel_all_tiny_downloads();
+        });
+    });
+    ui.on_tiny_retry_failed(move || {
+        super::post(|ctrl| ctrl.tiny_retry_failed());
+    });
+    ui.on_tiny_reset_filter(move || {
+        super::post(|ctrl| {
+            ctrl.tiny_search.clear();
+            ctrl.tiny_filter = 0;
+            ctrl.ui.set_tiny_search("".into());
+            ctrl.render_tiny();
+        });
+    });
+    ui.on_tiny_auto_detect_toggled(move |value| {
+        super::post(move |ctrl| {
+            ctrl.settings.tiny_auto_detect = value;
+            ctrl.save_quietly();
+            ctrl.render_tiny();
+        });
     });
     ui.on_engine_polza_changed(move |model, provider| {
         let model = model.to_string();

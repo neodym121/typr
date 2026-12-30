@@ -73,6 +73,7 @@ pub fn apply(ui: &super::ui::MainWindow, lang: &str) {
     s.set_local_default_badge(t(lang, "local.default").into());
     s.set_local_download(t(lang, "local.download").into());
     s.set_local_cancel(t(lang, "local.cancel").into());
+    s.set_local_retry(t(lang, "local.retry").into());
     s.set_local_delete(t(lang, "local.delete").into());
     s.set_local_confirm_delete(t(lang, "local.confirmDelete").into());
     s.set_local_make_default(t(lang, "local.makeDefault").into());
@@ -81,6 +82,19 @@ pub fn apply(ui: &super::ui::MainWindow, lang: &str) {
     s.set_local_acceleration_hint(t(lang, "local.accelerationHint").into());
     s.set_local_unload_after(t(lang, "local.unloadAfter").into());
     s.set_local_unload_hint(t(lang, "local.unloadHint").into());
+    s.set_tiny_tab_universal(t(lang, "tiny.tabUniversal").into());
+    s.set_tiny_subtitle(t(lang, "tiny.subtitle").into());
+    s.set_tiny_search_placeholder(t(lang, "tiny.searchPlaceholder").into());
+    s.set_tiny_filter_all(t(lang, "tiny.filterAll").into());
+    s.set_tiny_filter_installed(t(lang, "tiny.filterInstalled").into());
+    s.set_tiny_filter_available(t(lang, "tiny.filterAvailable").into());
+    s.set_tiny_select_visible(t(lang, "tiny.selectVisible").into());
+    s.set_tiny_clear_selection(t(lang, "tiny.clearSelection").into());
+    s.set_tiny_installed_badge(t(lang, "tiny.installed").into());
+    s.set_tiny_reset_filter(t(lang, "tiny.resetFilter").into());
+    s.set_tiny_batch_cancel_all(t(lang, "tiny.batchCancelAll").into());
+    s.set_tiny_auto_detect(t(lang, "tiny.autoDetect").into());
+    s.set_tiny_auto_detect_hint(t(lang, "tiny.autoDetectHint").into());
     s.set_post_title(t(lang, "post.title").into());
     s.set_post_desc(t(lang, "post.desc").into());
     s.set_post_enabled(t(lang, "post.enabled").into());

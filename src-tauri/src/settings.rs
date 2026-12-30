@@ -555,6 +555,9 @@ pub struct Settings {
     /// "immediate" | "30s" | "5m" | "10m" | "never"
     #[serde(rename = "localUnload")]
     pub local_unload: String,
+    /// TinyASR: auto-detect language across packs/languages using tinylid
+    #[serde(rename = "tinyAutoDetect", default = "default_true")]
+    pub tiny_auto_detect: bool,
     #[serde(rename = "recordingMode")]
     pub recording_mode: RecordingMode,
     pub hotkey: String,
@@ -628,6 +631,7 @@ impl Default for Settings {
             local_model: crate::local::catalog::DEFAULT_MODEL.to_string(),
             local_backend: String::new(),
             local_unload: "5m".to_string(),
+            tiny_auto_detect: true,
             recording_mode: RecordingMode::default(),
             hotkey: "Ctrl+Shift+Space".to_string(),
             ask_hotkey: "Ctrl+Alt".to_string(),
@@ -718,7 +722,7 @@ impl Settings {
     /// only whether they are set.
     pub fn summary(&self) -> String {
         format!(
-            "engine={}, mode={}, hotkey={}, askHotkey={}, selectEditHotkey={}, postProcessHotkey={}, appendSpace={}, mic='{}', recognitionLanguage={}, fallbackLocal={}, apiKeys={}, groqModel={}, polzaModel={}, polzaProvider={}, assemblyaiModel={}, localModel={}, localBackend={}, localUnload={}, showIndicator={}, sounds={}, ignoreFullscreen={}, language={}, assistantsPostProcess={}, historyLimit={}, postProcess={}, quickAsk={}, selectEdit={}, checkUpdates={}, developerMode={}",
+            "engine={}, mode={}, hotkey={}, askHotkey={}, selectEditHotkey={}, postProcessHotkey={}, appendSpace={}, mic='{}', recognitionLanguage={}, fallbackLocal={}, apiKeys={}, groqModel={}, polzaModel={}, polzaProvider={}, assemblyaiModel={}, localModel={}, localBackend={}, localUnload={}, tinyAutoDetect={}, showIndicator={}, sounds={}, ignoreFullscreen={}, language={}, assistantsPostProcess={}, historyLimit={}, postProcess={}, quickAsk={}, selectEdit={}, checkUpdates={}, developerMode={}",
             self.engine,
             self.recording_mode,
             self.hotkey,
@@ -737,6 +741,7 @@ impl Settings {
             self.local_model,
             or_auto(&self.local_backend),
             self.local_unload,
+            self.tiny_auto_detect,
             self.show_indicator,
             self.sounds,
             self.ignore_fullscreen,
@@ -846,6 +851,7 @@ impl Settings {
         changed("localModel", &old.local_model, &self.local_model);
         changed("localBackend", &old.local_backend, &self.local_backend);
         changed("localUnload", &old.local_unload, &self.local_unload);
+        changed("tinyAutoDetect", &old.tiny_auto_detect, &self.tiny_auto_detect);
         changed("language", &old.language, &self.language);
         changed("postProcessAssistants", &old.post_process_assistants, &self.post_process_assistants);
         changed("historyLimit", &old.history_limit(), &self.history_limit());
@@ -987,6 +993,7 @@ mod tests {
         assert_eq!(settings.local_model, "parakeet-ultra");
         assert_eq!(settings.local_backend, "");
         assert_eq!(settings.local_unload, "5m");
+        assert!(settings.tiny_auto_detect);
         assert_eq!(settings.language, "");
         assert!(!settings.post_process_assistants);
         assert_eq!(settings.history_limit, 20);

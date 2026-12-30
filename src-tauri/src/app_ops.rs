@@ -608,8 +608,11 @@ fn begin_recording(app: &AppHandle, purpose: Purpose) -> Result<(), String> {
     // While the user speaks: the local model loads, or the connections to
     // the cloud open
     if settings.engine == Engine::Local {
-        app.local_engine()
-            .preload(&settings.local_model, &settings.local_backend);
+        app.local_engine().preload(
+            &settings.local_model,
+            &settings.local_backend,
+            settings.tiny_auto_detect,
+        );
     }
     recorder::warm_up_connections(&settings);
     // Quick ask: the selection is read meanwhile, it decides what this is.

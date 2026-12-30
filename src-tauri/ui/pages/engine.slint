@@ -6,14 +6,96 @@ import { Card, PageHeader, PrefRow, Theme } from "../components/theme.slint";
 import { Strings } from "../components/i18n.slint";
 import {
     AppButton, AppIconButton, AppLineEdit, BadgePill, DropdownBox,
-    LocalModelItem, LocalProgressBar, SegmentedControl, ToggleSwitch,
+    LocalModelItem, LocalProgressBar, SegmentedControl, TinyPackItem, ToggleSwitch,
 } from "../components/widgets.slint";
+
+component TinyInstalledBadge inherits Rectangle {
+    in property <string> text;
+    height: 18px;
+    width: label.preferred-width + 14px;
+    border-radius: 9px;
+    background: #829a701f;
+    border-width: 1px;
+    border-color: #829a7057;
+
+    label := Text {
+        text: root.text;
+        font-size: 11px;
+        font-weight: 500;
+        color: #8fa97c;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component GhostLinkButton inherits TouchArea {
+    in property <string> text;
+    in property <bool> btn-enabled: true;
+
+    height: 26px;
+    min-width: txt.preferred-width + 14px;
+    enabled: root.btn-enabled;
+    mouse-cursor: root.btn-enabled ? pointer : default;
+
+    Rectangle {
+        border-radius: 6px;
+        background: root.has-hover && root.btn-enabled ? Theme.hover-fill : transparent;
+        opacity: root.btn-enabled ? 1 : 0.4;
+
+        txt := Text {
+            text: root.text;
+            font-size: 12px;
+            font-weight: 500;
+            color: root.has-hover && root.btn-enabled ? Theme.text-primary : Theme.text-muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component TinyCheckBox inherits TouchArea {
+    in property <bool> checked: false;
+    in property <bool> box-enabled: true;
+
+    width: 22px;
+    height: 22px;
+    enabled: root.box-enabled;
+    mouse-cursor: root.box-enabled ? pointer : default;
+
+    Rectangle {
+        x: 3px;
+        y: 3px;
+        width: 16px;
+        height: 16px;
+        border-radius: 4px;
+        opacity: root.box-enabled ? 1 : 0.45;
+        background: root.checked ? Theme.text-primary : Theme.bg;
+        border-width: 1px;
+        border-color: root.checked
+            ? Theme.text-primary
+            : (root.has-hover && root.box-enabled ? Theme.text-secondary : Theme.border-hover);
+
+        if root.checked: Image {
+            x: 2px;
+            y: 2px;
+            source: @image-url("../icons/check.svg");
+            width: 12px;
+            height: 12px;
+            image-fit: contain;
+            colorize: Theme.text-on-light;
+        }
+    }
+}
 
 export component EnginePage inherits VerticalLayout {
     // 0 = local, 1 = groq, 2 = assemblyai, 3 = polza
     in property <int> engine-index: 1;
+    // 0 = universal models (transcribe.cpp), 1 = TinyASR packs
+    in property <int> local-subtab-index: 0;
+    in property <string> universal-count-text: "4";
+    in property <string> tiny-total-count-text: "38";
 
-    // Local panel state
+    // Local panel state (universal)
     in property <bool> local-supported: true;
     in property <string> local-runtime-message: "";
     in property <string> local-runtime-action: "";
@@ -24,6 +106,26 @@ export component EnginePage inherits VerticalLayout {
     in property <string> local-fallback-reason: "";
     in property <string> local-unload-label: "After 5 minutes";
     in property <bool> unload-dropdown-open: false;
+
+    // TinyASR panel state
+    in property <string> tiny-installed-summary: "";
+    in property <string> tiny-error-banner: "";
+    in-out property <string> tiny-search: "";
+    // 0 = all, 1 = installed, 2 = available
+    in property <int> tiny-filter-index: 0;
+    in property <string> tiny-count-all: "38";
+    in property <string> tiny-count-installed: "0";
+    in property <string> tiny-count-available: "38";
+    in property <bool> tiny-can-select-visible: true;
+    in property <bool> tiny-can-clear-selection: false;
+    in property <[TinyPackItem]> tiny-packs;
+    in property <string> tiny-empty-text: "";
+    in property <string> tiny-batch-info: "";
+    in property <string> tiny-batch-download-text: "";
+    in property <string> tiny-batch-delete-text: "";
+    in property <string> tiny-batch-all-text: "";
+    in property <bool> tiny-show-cancel-all: false;
+    in-out property <bool> tiny-auto-detect: true;
 
     // Cloud panel state
     in property <string> groq-model-label: "Whisper Large v3 Turbo";
@@ -39,6 +141,7 @@ export component EnginePage inherits VerticalLayout {
     in-out property <bool> fallback-local: true;
 
     callback engine-changed(int);
+    callback local-subtab-changed(int);
     callback download-runtime();
     callback download-model(string);
     callback cancel-download(string);
@@ -46,6 +149,21 @@ export component EnginePage inherits VerticalLayout {
     callback delete-model-clicked(string);
     callback backend-changed(int);
     callback open-unload-dropdown(length, length, length, length);
+    callback tiny-search-changed(string);
+    callback tiny-filter-changed(int);
+    callback tiny-select-visible();
+    callback tiny-clear-selection();
+    callback tiny-toggle-pack(string);
+    callback tiny-download-pack(string);
+    callback tiny-make-default(string);
+    callback tiny-delete-pack(string);
+    callback tiny-batch-download();
+    callback tiny-batch-delete();
+    callback tiny-download-all();
+    callback tiny-cancel-all();
+    callback tiny-retry-failed();
+    callback tiny-reset-filter();
+    callback tiny-auto-detect-toggled(bool);
     callback open-groq-dropdown(length, length, length, length);
     callback open-assemblyai-dropdown(length, length, length, length);
     callback polza-changed(string, string);
@@ -75,191 +193,635 @@ export component EnginePage inherits VerticalLayout {
     if root.engine-index == 0: VerticalLayout {
         spacing: 12px;
 
-        if !root.local-supported: Text {
-            text: Strings.local-unsupported;
-            font-size: 13px;
-            color: Theme.text-muted;
-            wrap: word-wrap;
-        }
-
-        if root.local-runtime-message != "": Rectangle {
-            border-radius: 12px;
-            background: Theme.accent-border;
-
-            Rectangle {
-                x: 1px;
-                y: 1px;
-                width: max(0px, parent.width - 2px);
-                height: max(0px, parent.height - 2px);
-                border-radius: 11px;
-                background: Theme.accent-subtle;
-            }
-
-            HorizontalLayout {
-                padding: 12px;
-                padding-left: 16px;
-                padding-right: 16px;
-                spacing: 12px;
-
-                Text {
-                    horizontal-stretch: 1;
-                    text: root.local-runtime-message;
-                    font-size: 12.5px;
-                    color: Theme.accent-light;
-                    wrap: word-wrap;
-                    vertical-alignment: center;
-                }
-
-                AppButton {
-                    text: root.local-runtime-action;
-                    compact: true;
-                    clicked => { root.download-runtime(); }
-                }
+        HorizontalLayout {
+            alignment: start;
+            SegmentedControl {
+                count: 2;
+                compact: true;
+                active: root.local-subtab-index;
+                label0: Strings.tiny-tab-universal;
+                count0: root.universal-count-text;
+                label1: "TinyASR";
+                count1: root.tiny-total-count-text;
+                selected(i) => { root.local-subtab-changed(i); }
             }
         }
 
-        if root.local-models.length > 0: Card {
-            for model[idx] in root.local-models: VerticalLayout {
-                VerticalLayout {
-                    padding-top: 12px;
-                    padding-bottom: 12px;
-                    spacing: 8px;
+        // ── Universal GGUF Models (transcribe.cpp) ────────
+        if root.local-subtab-index == 0: VerticalLayout {
+            spacing: 12px;
 
-                    HorizontalLayout {
-                        spacing: 16px;
+            if !root.local-supported: Text {
+                text: Strings.local-unsupported;
+                font-size: 13px;
+                color: Theme.text-muted;
+                wrap: word-wrap;
+            }
 
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 4px;
+            if root.local-runtime-message != "": Rectangle {
+                border-radius: 12px;
+                background: Theme.accent-border;
 
-                            HorizontalLayout {
-                                spacing: 8px;
-                                alignment: start;
+                Rectangle {
+                    x: 1px;
+                    y: 1px;
+                    width: max(0px, parent.width - 2px);
+                    height: max(0px, parent.height - 2px);
+                    border-radius: 11px;
+                    background: Theme.accent-subtle;
+                }
+
+                HorizontalLayout {
+                    padding: 12px;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 12px;
+
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.local-runtime-message;
+                        font-size: 12.5px;
+                        color: Theme.accent-light;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+
+                    AppButton {
+                        text: root.local-runtime-action;
+                        compact: true;
+                        clicked => { root.download-runtime(); }
+                    }
+                }
+            }
+
+            if root.local-models.length > 0: Card {
+                for model[idx] in root.local-models: VerticalLayout {
+                    VerticalLayout {
+                        padding-top: 12px;
+                        padding-bottom: 12px;
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 16px;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+
+                                    Text {
+                                        text: model.name;
+                                        font-size: 14px;
+                                        font-weight: 500;
+                                        color: Theme.text-primary;
+                                        vertical-alignment: center;
+                                    }
+
+                                    if model.badge != "": VerticalLayout {
+                                        alignment: center;
+                                        BadgePill {
+                                            text: model.badge;
+                                        }
+                                    }
+
+                                    if model.is-default: VerticalLayout {
+                                        alignment: center;
+                                        BadgePill {
+                                            text: Strings.local-default-badge;
+                                            highlight: true;
+                                        }
+                                    }
+                                }
 
                                 Text {
-                                    text: model.name;
-                                    font-size: 14px;
-                                    font-weight: 500;
-                                    color: Theme.text-primary;
+                                    text: model.about;
+                                    font-size: 12px;
+                                    color: Theme.text-muted;
+                                    wrap: word-wrap;
+                                }
+
+                                Text {
+                                    text: model.downloading && model.progress-text != ""
+                                        ? model.progress-text
+                                        : model.meta;
+                                    font-size: 12px;
+                                    color: Theme.text-faint;
+                                }
+
+                                if model.error != "": Text {
+                                    text: model.error;
+                                    font-size: 12px;
+                                    color: Theme.accent-light;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            if root.local-supported && !model.installing: VerticalLayout {
+                                horizontal-stretch: 0;
+                                alignment: center;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: end;
+
+                                    if model.downloading: AppButton {
+                                        width: self.min-width;
+                                        text: Strings.local-cancel;
+                                        compact: true;
+                                        clicked => { root.cancel-download("model:" + model.id); }
+                                    }
+
+                                    if !model.downloading && model.installed && !model.is-default: AppButton {
+                                        width: self.min-width;
+                                        text: Strings.local-make-default;
+                                        compact: true;
+                                        clicked => { root.make-model-default(model.id); }
+                                    }
+
+                                    if !model.downloading && model.installed && model.confirming-delete: AppButton {
+                                        width: self.min-width;
+                                        text: Strings.local-confirm-delete;
+                                        variant: "danger";
+                                        compact: true;
+                                        clicked => { root.delete-model-clicked(model.id); }
+                                    }
+
+                                    if !model.downloading && model.installed && !model.confirming-delete: AppIconButton {
+                                        icon-source: @image-url("../icons/trash-2.svg");
+                                        danger: true;
+                                        outlined: true;
+                                        clicked => { root.delete-model-clicked(model.id); }
+                                    }
+
+                                    if !model.downloading && !model.installed: AppButton {
+                                        width: self.min-width;
+                                        text: Strings.local-download;
+                                        compact: true;
+                                        clicked => { root.download-model(model.id); }
+                                    }
+                                }
+                            }
+                        }
+
+                        if model.downloading || model.installing: LocalProgressBar {
+                            value: model.progress;
+                            indeterminate: model.installing || model.indeterminate;
+                        }
+                    }
+
+                    if idx < root.local-models.length - 1: Rectangle {
+                        height: 1px;
+                        background: Theme.border;
+                    }
+                }
+            }
+
+            Card {
+                PrefRow {
+                    name: Strings.local-acceleration;
+                    hint: Strings.local-acceleration-hint;
+                    error-text: root.local-fallback-reason;
+                    SegmentedControl {
+                        count: 2;
+                        active: root.local-backend-index;
+                        label0: "Vulkan";
+                        label1: Strings.local-cpu;
+                        enabled0: root.vulkan-available;
+                        selected(i) => { root.backend-changed(i); }
+                    }
+                }
+
+                PrefRow {
+                    name: Strings.local-unload-after;
+                    hint: Strings.local-unload-hint;
+                    show-divider: false;
+                    DropdownBox {
+                        width: 240px;
+                        current-text: root.local-unload-label;
+                        is-open: root.unload-dropdown-open;
+                        open-requested(x, y, w, h) => { root.open-unload-dropdown(x, y, w, h); }
+                    }
+                }
+            }
+        }
+
+        // ── TinyASR Language Packs (embedded CPU runtime) ─
+        if root.local-subtab-index == 1: Card {
+            VerticalLayout {
+                padding-top: 14px;
+                padding-bottom: 12px;
+                spacing: 4px;
+
+                Text {
+                    text: "TinyASR";
+                    font-size: 14.5px;
+                    font-weight: 600;
+                    color: Theme.text-primary;
+                }
+
+                Text {
+                    text: Strings.tiny-subtitle;
+                    font-size: 12px;
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                }
+
+                Text {
+                    text: root.tiny-installed-summary;
+                    font-size: 12px;
+                    color: Theme.text-muted;
+                }
+            }
+
+            if root.tiny-error-banner != "": VerticalLayout {
+                padding-bottom: 10px;
+                Rectangle {
+                    border-radius: 10px;
+                    background: Theme.accent-border;
+
+                    VerticalLayout {
+                        padding: 1px;
+                        Rectangle {
+                            border-radius: 9px;
+                            // Opaque blend of accent-subtle over surface-card so it
+                            // doesn't compound on top of the translucent border fill.
+                            background: #2b2320;
+
+                            HorizontalLayout {
+                                padding: 10px;
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 12px;
+
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: root.tiny-error-banner;
+                                    font-size: 12px;
+                                    color: Theme.accent-light;
+                                    wrap: word-wrap;
                                     vertical-alignment: center;
                                 }
 
-                                if model.badge != "": VerticalLayout {
-                                    alignment: center;
-                                    BadgePill {
-                                        text: model.badge;
-                                    }
-                                }
-
-                                if model.is-default: VerticalLayout {
-                                    alignment: center;
-                                    BadgePill {
-                                        text: Strings.local-default-badge;
-                                        highlight: true;
-                                    }
-                                }
-                            }
-
-                            Text {
-                                text: model.about;
-                                font-size: 12px;
-                                color: Theme.text-muted;
-                                wrap: word-wrap;
-                            }
-
-                            Text {
-                                text: model.downloading && model.progress-text != ""
-                                    ? model.progress-text
-                                    : model.meta;
-                                font-size: 12px;
-                                color: Theme.text-faint;
-                            }
-
-                            if model.error != "": Text {
-                                text: model.error;
-                                font-size: 12px;
-                                color: Theme.accent-light;
-                                wrap: word-wrap;
-                            }
-                        }
-
-                        if root.local-supported && !model.installing: VerticalLayout {
-                            alignment: center;
-                            HorizontalLayout {
-                                spacing: 8px;
-
-                                if model.downloading: AppButton {
-                                    text: Strings.local-cancel;
-                                    compact: true;
-                                    clicked => { root.cancel-download("model:" + model.id); }
-                                }
-
-                                if !model.downloading && model.installed && !model.is-default: AppButton {
-                                    text: Strings.local-make-default;
-                                    compact: true;
-                                    clicked => { root.make-model-default(model.id); }
-                                }
-
-                                if !model.downloading && model.installed && model.confirming-delete: AppButton {
-                                    text: Strings.local-confirm-delete;
+                                AppButton {
+                                    text: Strings.local-retry;
                                     variant: "danger";
                                     compact: true;
-                                    clicked => { root.delete-model-clicked(model.id); }
-                                }
-
-                                if !model.downloading && model.installed && !model.confirming-delete: AppIconButton {
-                                    icon-source: @image-url("../icons/trash-2.svg");
-                                    danger: true;
-                                    outlined: true;
-                                    clicked => { root.delete-model-clicked(model.id); }
-                                }
-
-                                if !model.downloading && !model.installed: AppButton {
-                                    text: Strings.local-download;
-                                    compact: true;
-                                    clicked => { root.download-model(model.id); }
+                                    clicked => { root.tiny-retry-failed(); }
                                 }
                             }
                         }
                     }
+                }
+            }
 
-                    if model.downloading || model.installing: LocalProgressBar {
-                        value: model.progress;
-                        indeterminate: model.installing || model.indeterminate;
+            VerticalLayout {
+                spacing: 8px;
+                padding-bottom: 10px;
+
+                HorizontalLayout {
+                    spacing: 6px;
+
+                    AppLineEdit {
+                        horizontal-stretch: 1;
+                        text <=> root.tiny-search;
+                        placeholder: Strings.tiny-search-placeholder;
+                        edited(v) => { root.tiny-search-changed(v); }
+                    }
+
+                    if root.tiny-search != "": VerticalLayout {
+                        alignment: center;
+                        AppIconButton {
+                            icon-source: @image-url("../icons/x.svg");
+                            outlined: true;
+                            clicked => {
+                                root.tiny-search = "";
+                                root.tiny-search-changed("");
+                            }
+                        }
                     }
                 }
 
-                if idx < root.local-models.length - 1: Rectangle {
-                    height: 1px;
-                    background: Theme.border;
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    SegmentedControl {
+                        count: 3;
+                        compact: true;
+                        active: root.tiny-filter-index;
+                        label0: Strings.tiny-filter-all;
+                        count0: root.tiny-count-all;
+                        label1: Strings.tiny-filter-installed;
+                        count1: root.tiny-count-installed;
+                        label2: Strings.tiny-filter-available;
+                        count2: root.tiny-count-available;
+                        selected(i) => { root.tiny-filter-changed(i); }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    HorizontalLayout {
+                        spacing: 2px;
+                        alignment: end;
+
+                        GhostLinkButton {
+                            text: Strings.tiny-select-visible;
+                            btn-enabled: root.tiny-can-select-visible;
+                            clicked => { root.tiny-select-visible(); }
+                        }
+
+                        GhostLinkButton {
+                            text: Strings.tiny-clear-selection;
+                            btn-enabled: root.tiny-can-clear-selection;
+                            clicked => { root.tiny-clear-selection(); }
+                        }
+                    }
                 }
             }
-        }
 
-        Card {
-            PrefRow {
-                name: Strings.local-acceleration;
-                hint: Strings.local-acceleration-hint;
-                error-text: root.local-fallback-reason;
-                SegmentedControl {
-                    count: 2;
-                    active: root.local-backend-index;
-                    label0: "Vulkan";
-                    label1: Strings.local-cpu;
-                    enabled0: root.vulkan-available;
-                    selected(i) => { root.backend-changed(i); }
+            // Inset scrollable pack checklist + batch footer bar
+            VerticalLayout {
+                padding-bottom: 12px;
+
+                Rectangle {
+                    border-radius: 8px;
+                    background: Theme.border-card-strong;
+
+                    VerticalLayout {
+                        padding: 1px;
+
+                        inner-shell := Rectangle {
+                            border-radius: 7px;
+                            background: Theme.surface-inset;
+                            clip: true;
+
+                            VerticalLayout {
+                            if root.tiny-packs.length == 0: VerticalLayout {
+                                padding: 26px;
+                                spacing: 10px;
+                                alignment: center;
+
+                                Text {
+                                    text: root.tiny-empty-text;
+                                    font-size: 13px;
+                                    color: Theme.text-muted;
+                                    horizontal-alignment: center;
+                                    wrap: word-wrap;
+                                }
+
+                                HorizontalLayout {
+                                    alignment: center;
+                                    AppButton {
+                                        text: Strings.tiny-reset-filter;
+                                        compact: true;
+                                        clicked => { root.tiny-reset-filter(); }
+                                    }
+                                }
+                            }
+
+                            if root.tiny-packs.length > 0: Flickable {
+                                height: min(276px, max(96px, tiny-list-col.preferred-height + 8px));
+                                content-width: self.width;
+                                content-height: tiny-list-col.preferred-height + 8px;
+
+                                tiny-list-col := VerticalLayout {
+                                    x: 4px;
+                                    y: 4px;
+                                    width: max(0px, parent.width - 8px);
+                                    spacing: 2px;
+
+                                    for pack[idx] in root.tiny-packs: VerticalLayout {
+                                        row-bg := Rectangle {
+                                            border-radius: 6px;
+                                            background: pack.selected
+                                                ? #e6e5e210
+                                                : (row-ta.has-hover ? Theme.hover-fill : transparent);
+
+                                            row-ta := TouchArea {
+                                                enabled: !pack.downloading && !pack.installing;
+                                                mouse-cursor: self.enabled ? pointer : default;
+                                                clicked => { root.tiny-toggle-pack(pack.id); }
+                                            }
+
+                                            VerticalLayout {
+                                                padding-top: 8px;
+                                                padding-bottom: 8px;
+                                                padding-left: 10px;
+                                                padding-right: 10px;
+                                                spacing: 6px;
+
+                                                HorizontalLayout {
+                                                    spacing: 10px;
+
+                                                    VerticalLayout {
+                                                        alignment: center;
+                                                        TinyCheckBox {
+                                                            checked: pack.selected;
+                                                            box-enabled: !pack.downloading && !pack.installing;
+                                                            clicked => { root.tiny-toggle-pack(pack.id); }
+                                                        }
+                                                    }
+
+                                                    VerticalLayout {
+                                                        horizontal-stretch: 1;
+                                                        alignment: center;
+                                                        spacing: 2px;
+
+                                                        HorizontalLayout {
+                                                            spacing: 6px;
+                                                            alignment: start;
+
+                                                            Text {
+                                                                text: pack.name;
+                                                                font-size: 13px;
+                                                                font-weight: 500;
+                                                                color: Theme.text-primary;
+                                                                wrap: word-wrap;
+                                                                horizontal-stretch: 1;
+                                                                vertical-alignment: center;
+                                                            }
+
+                                                            if pack.is-default: VerticalLayout {
+                                                                alignment: center;
+                                                                BadgePill {
+                                                                    text: Strings.local-default-badge;
+                                                                    highlight: true;
+                                                                }
+                                                            }
+
+                                                            if pack.installed && !pack.is-default: VerticalLayout {
+                                                                alignment: center;
+                                                                TinyInstalledBadge {
+                                                                    text: Strings.tiny-installed-badge;
+                                                                }
+                                                            }
+                                                        }
+
+                                                        if !pack.downloading && !pack.installing: Text {
+                                                            text: pack.id;
+                                                            font-family: "Consolas";
+                                                            font-size: 11px;
+                                                            color: Theme.text-muted;
+                                                            overflow: elide;
+                                                        }
+
+                                                        if pack.downloading || pack.installing: Text {
+                                                            text: pack.progress-text;
+                                                            font-size: 11.5px;
+                                                            color: Theme.text-muted;
+                                                        }
+
+                                                        if pack.error != "": Text {
+                                                            text: pack.error;
+                                                            font-size: 11.5px;
+                                                            color: Theme.accent-light;
+                                                            wrap: word-wrap;
+                                                        }
+                                                    }
+
+                                                    VerticalLayout {
+                                                        alignment: center;
+                                                        HorizontalLayout {
+                                                            spacing: 8px;
+                                                            alignment: end;
+
+                                                            Text {
+                                                                text: pack.size-text;
+                                                                font-size: 12px;
+                                                                color: Theme.text-secondary;
+                                                                vertical-alignment: center;
+                                                            }
+
+                                                            if pack.downloading: AppButton {
+                                                                text: Strings.local-cancel;
+                                                                compact: true;
+                                                                clicked => { root.cancel-download("tiny:" + pack.id); }
+                                                            }
+
+                                                            if !pack.downloading && !pack.installing && pack.error != "": AppButton {
+                                                                text: Strings.local-retry;
+                                                                variant: "danger";
+                                                                compact: true;
+                                                                clicked => { root.tiny-download-pack(pack.id); }
+                                                            }
+
+                                                            if !pack.downloading && !pack.installing && pack.error == "" && pack.installed && !pack.is-default: AppButton {
+                                                                text: Strings.local-make-default;
+                                                                compact: true;
+                                                                clicked => { root.tiny-make-default(pack.id); }
+                                                            }
+
+                                                            if !pack.downloading && !pack.installing && pack.error == "" && pack.installed && pack.confirming-delete: AppButton {
+                                                                text: Strings.local-confirm-delete;
+                                                                variant: "danger";
+                                                                compact: true;
+                                                                clicked => { root.tiny-delete-pack(pack.id); }
+                                                            }
+
+                                                            if !pack.downloading && !pack.installing && pack.error == "" && pack.installed && !pack.confirming-delete: AppIconButton {
+                                                                icon-source: @image-url("../icons/trash-2.svg");
+                                                                danger: true;
+                                                                outlined: true;
+                                                                clicked => { root.tiny-delete-pack(pack.id); }
+                                                            }
+
+                                                            if !pack.downloading && !pack.installing && pack.error == "" && !pack.installed: AppButton {
+                                                                text: Strings.local-download;
+                                                                compact: true;
+                                                                clicked => { root.tiny-download-pack(pack.id); }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                if pack.downloading || pack.installing: LocalProgressBar {
+                                                    value: pack.progress;
+                                                    indeterminate: pack.installing || pack.indeterminate;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Batch action footer bar
+                            Rectangle {
+                                height: 1px;
+                                background: Theme.border-card-strong;
+                            }
+
+                            Rectangle {
+                                border-bottom-left-radius: 7px;
+                                border-bottom-right-radius: 7px;
+                                background: Theme.surface-subtle;
+
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    padding-top: 9px;
+                                    padding-bottom: 9px;
+                                    spacing: 10px;
+
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: root.tiny-batch-info;
+                                        font-size: 12px;
+                                        color: Theme.text-secondary;
+                                        vertical-alignment: center;
+                                        wrap: word-wrap;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: end;
+
+                                        if root.tiny-batch-delete-text != "": AppButton {
+                                            text: root.tiny-batch-delete-text;
+                                            variant: "danger";
+                                            compact: true;
+                                            clicked => { root.tiny-batch-delete(); }
+                                        }
+
+                                        if root.tiny-batch-download-text != "": AppButton {
+                                            text: root.tiny-batch-download-text;
+                                            variant: "primary";
+                                            compact: true;
+                                            clicked => { root.tiny-batch-download(); }
+                                        }
+
+                                        if root.tiny-show-cancel-all: AppButton {
+                                            text: Strings.tiny-batch-cancel-all;
+                                            compact: true;
+                                            clicked => { root.tiny-cancel-all(); }
+                                        }
+
+                                        if root.tiny-batch-all-text != "": AppButton {
+                                            text: root.tiny-batch-all-text;
+                                            compact: true;
+                                            clicked => { root.tiny-download-all(); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
+            }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
             }
 
             PrefRow {
-                name: Strings.local-unload-after;
-                hint: Strings.local-unload-hint;
+                name: Strings.tiny-auto-detect;
+                hint: Strings.tiny-auto-detect-hint;
                 show-divider: false;
-                DropdownBox {
-                    width: 240px;
-                    current-text: root.local-unload-label;
-                    is-open: root.unload-dropdown-open;
-                    open-requested(x, y, w, h) => { root.open-unload-dropdown(x, y, w, h); }
+                ToggleSwitch {
+                    checked <=> root.tiny-auto-detect;
+                    toggled(v) => { root.tiny-auto-detect-toggled(v); }
                 }
             }
         }
@@ -320,7 +882,7 @@ export component EnginePage inherits VerticalLayout {
     }
 
     // ── Shared Recognition Language & Fallback Card ─────────
-    VerticalLayout {
+    if root.engine-index != 0 || root.local-subtab-index == 0: VerticalLayout {
         padding-top: 12px;
         Card {
             PrefRow {

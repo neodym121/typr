@@ -1,6 +1,6 @@
 [package]
 name = "typr"
-version = "4.1.1"
+version = "4.2.0"
 description = "Desktop dictation: speak, and the text is pasted into the active window"
 authors = ["neodym121"]
 edition = "2021"
@@ -34,6 +34,8 @@ futures-util = "0.3"
 sha2 = "0.10"
 flate2 = "1"
 tar = "0.4"
+# Embedded on-device TinyASR runtime (vendored pure-Rust source, Apache 2.0, zero deps)
+tinyasr = { path = "vendor/tinyasr", default-features = false, features = ["std"] }
 
 # Native Slint UI: the main window, the quick ask window and the recording
 # overlay. Pinned exactly: ask/native uses two internal hooks of this version

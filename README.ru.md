@@ -17,7 +17,7 @@ Typr - лёгкое приложение для голосового набор�
 ### Диктовка & текст
 
 - **Глобальный хоткей:** сочетание клавиш, один модификатор (например, Alt) или одна кнопка мыши (средняя или боковая).
-- **Локальное распознавание** через [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp): Parakeet Ultra, Whisper Large v3, Large v3 Turbo и Qwen3 ASR 0.6B работают прямо на компьютере, звук никуда не уходит. Ускоряется на видеокарте через Vulkan или на процессоре.
+- **Локальное распознавание** через [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (Parakeet Ultra, Whisper Large v3, Large v3 Turbo, Qwen3 ASR 0.6B на видеокарте через Vulkan или на процессоре) и [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) (38 компактных языковых пакетов на CPU с выборочной загрузкой и опциональным автоопределением языка). Звук никуда не уходит.
 - **Облачные провайдеры распознавания:** Groq, AssemblyAI и Polza.AI
 - **Постобработка:** нейросеть дорабатывает текст перед вставкой, в разных стилях.
 - **История:** последние диктовки по дням, с аудиозаписью и обоими вариантами текста.
@@ -39,8 +39,8 @@ Typr - лёгкое приложение для голосового набор�
 GitHub Actions (`.github/workflows/build.yml`) собирает релиз и прикрепляет к GitHub Release два файла при пуше тега `v*`: установщик `.msi` (`Typr_<version>_x64.msi`) и портативный `.exe` (`Typr_<version>_x64_portable.exe`). Ручной запуск workflow загружает те же два файла как артефакт сборки.
 
 ```bash
-git tag v4.1.1
-git push origin v4.1.1
+git tag v4.2.0
+git push origin v4.2.0
 ```
 
 Для локальной разработки нужен только Rust:
@@ -60,6 +60,7 @@ cargo run
 
 - Оригинальный проект - [albertshiney](https://github.com/albertshiney/typr)
 - Интерфейс: [Slint](https://slint.dev/) (лицензия Royalty-free 2.0)
+- Компактные CPU-пакеты: [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) / `tinyasr` (Apache 2.0)
 - Иконки: [Lucide](https://lucide.dev/) (ISC); флаги: [Twemoji](https://github.com/jdecked/twemoji) (CC-BY 4.0)
 - Звуки: [hex](https://github.com/anomalyco/hex) от [anomalyco](https://github.com/anomalyco/)
 - AI-инструменты использовались при разработке этого ПО

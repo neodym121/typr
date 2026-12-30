@@ -452,7 +452,7 @@ async fn transcribe_cloud(app: &AppHandle, settings: &Settings, samples: Vec<f32
         error,
         model
     );
-    match transcribe_local::transcribe(app, settings, model, samples).await {
+    match transcribe_local::transcribe(app, settings, &model, samples).await {
         Ok(text) => {
             let notice = FallbackNotice {
                 engine: settings.engine.label().to_string(),

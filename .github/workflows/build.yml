@@ -28,8 +28,11 @@ jobs:
           $toml = Get-Content src-tauri/Cargo.toml -Raw
           if ($toml -notmatch '(?m)^version = "([^"]+)"') { throw "Version not found in src-tauri/Cargo.toml" }
           $version = $Matches[1]
+          $tree = [char]::ConvertFromUtf32(0x1F384)
+          $releaseName = if ($env:GITHUB_REF_NAME -eq "v4.2.0") { "Typr $version · New Year Edition $tree" } else { "Typr $version" }
           "version=$version" >> $env:GITHUB_OUTPUT
-          Write-Host "Typr version: $version"
+          "release_name=$releaseName" >> $env:GITHUB_OUTPUT
+          Write-Host "Typr version: $version ($releaseName)"
 
       - name: Build release executable
         shell: pwsh
@@ -92,7 +95,7 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: ${{ github.ref_name }}
-          name: Typr ${{ steps.version.outputs.version }}
+          name: ${{ steps.version.outputs.release_name }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |

@@ -17,7 +17,7 @@ Typr is a lightweight desktop dictation app for Windows.
 ### Dictation & Text
 
 - **Global hotkey:** a key combination, one modifier key alone (like Alt) or a single mouse button (middle or side).
-- **Local recognition** with [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp): Parakeet Ultra, Whisper Large v3, Large v3 Turbo and Qwen3 ASR 0.6B run on your computer, the audio never leaves it. They run on the GPU through Vulkan or on the CPU.
+- **Local recognition** with [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (Parakeet Ultra, Whisper Large v3, Large v3 Turbo, Qwen3 ASR 0.6B on GPU/Vulkan or CPU) and [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) (38 compact selectable CPU language packs with optional automatic language detection). Audio never leaves your computer.
 - **Cloud speech-to-text providers:** Groq, AssemblyAI and Polza.AI
 - **Post-processing:** an AI model polishes the text before it is pasted, in different styles.
 - **History:** the latest dictations by day, with audio playback and both the original and post-processed text.
@@ -39,8 +39,8 @@ Typr is a lightweight desktop dictation app for Windows.
 GitHub Actions (`.github/workflows/build.yml`) builds the release and attaches two files to the GitHub Release when a `v*` tag is pushed: the `.msi` installer (`Typr_<version>_x64.msi`) and the portable `.exe` (`Typr_<version>_x64_portable.exe`). A manual workflow run uploads the same two files as a workflow artifact.
 
 ```bash
-git tag v4.1.1
-git push origin v4.1.1
+git tag v4.2.0
+git push origin v4.2.0
 ```
 
 Local development needs only Rust:
@@ -60,6 +60,7 @@ cargo run
 
 - Original project by [albertshiney](https://github.com/albertshiney/typr)
 - Interface: [Slint](https://slint.dev/) (Royalty-free license 2.0)
+- Local CPU packs: [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) / `tinyasr` (Apache 2.0)
 - Icons: [Lucide](https://lucide.dev/) (ISC); flags: [Twemoji](https://github.com/jdecked/twemoji) (CC-BY 4.0)
 - Sounds: [hex](https://github.com/anomalyco/hex) by [anomalyco](https://github.com/anomalyco/)
 - AI tools were used in the development of this software

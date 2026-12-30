@@ -25,6 +25,22 @@ export struct LocalModelItem {
     error: string,
 }
 
+export struct TinyPackItem {
+    id: string,
+    name: string,
+    size-text: string,
+    selected: bool,
+    installed: bool,
+    is-default: bool,
+    downloading: bool,
+    installing: bool,
+    indeterminate: bool,
+    progress: float,
+    progress-text: string,
+    confirming-delete: bool,
+    error: string,
+}
+
 export struct ModelOption {
     id: string,
     name: string,

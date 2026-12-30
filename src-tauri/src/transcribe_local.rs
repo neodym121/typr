@@ -21,12 +21,18 @@ pub async fn transcribe(app: &AppHandle, settings: &Settings, model: &str, sampl
         settings.language_hint().unwrap_or("auto")
     );
     engine
-        .transcribe(model, &settings.local_backend, settings.language_hint(), samples)
+        .transcribe(
+            model,
+            &settings.local_backend,
+            settings.language_hint(),
+            settings.tiny_auto_detect,
+            samples,
+        )
         .await
 }
 
 /// The downloaded model that can take over a failed cloud transcription.
-pub fn fallback_model(app: &AppHandle, settings: &Settings) -> Option<&'static str> {
+pub fn fallback_model(app: &AppHandle, settings: &Settings) -> Option<String> {
     engine(app).fallback_model(&settings.local_model)
 }
 

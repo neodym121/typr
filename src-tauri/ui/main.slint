@@ -15,7 +15,7 @@ import { Strings } from "components/i18n.slint";
 import {
     ApiKeyItem, DropdownItem, HistoryItem, LocalModelItem, LogItem,
     ModelOption, SetupModelItem, SidebarNavButton, StatusDetail, StatusPill,
-    TranslateLanguageItem,
+    TinyPackItem, TranslateLanguageItem,
 } from "components/widgets.slint";
 import { DropdownPopup } from "components/dropdown_popup.slint";
 import { BasicsPage } from "pages/basics.slint";
@@ -37,6 +37,7 @@ export {
     LogItem,
     ModelOption,
     SetupModelItem,
+    TinyPackItem,
     TranslateLanguageItem,
 }
 
@@ -93,6 +94,9 @@ export component MainWindow inherits Window {
 
     // ── Engine page state ──────────────────────────────────
     in property <int> engine-index: 1;
+    in property <int> local-subtab-index: 0;
+    in property <string> universal-count-text: "4";
+    in property <string> tiny-total-count-text: "38";
     in property <string> local-runtime-message: "";
     in property <string> local-runtime-action: "";
     in property <[LocalModelItem]> local-models;
@@ -100,6 +104,23 @@ export component MainWindow inherits Window {
     in property <bool> vulkan-available: true;
     in property <string> local-fallback-reason: "";
     in property <string> local-unload-label: "After 5 minutes";
+    in property <string> tiny-installed-summary: "";
+    in property <string> tiny-error-banner: "";
+    in-out property <string> tiny-search: "";
+    in property <int> tiny-filter-index: 0;
+    in property <string> tiny-count-all: "38";
+    in property <string> tiny-count-installed: "0";
+    in property <string> tiny-count-available: "38";
+    in property <bool> tiny-can-select-visible: true;
+    in property <bool> tiny-can-clear-selection: false;
+    in property <[TinyPackItem]> tiny-packs;
+    in property <string> tiny-empty-text: "";
+    in property <string> tiny-batch-info: "";
+    in property <string> tiny-batch-download-text: "";
+    in property <string> tiny-batch-delete-text: "";
+    in property <string> tiny-batch-all-text: "";
+    in property <bool> tiny-show-cancel-all: false;
+    in-out property <bool> tiny-auto-detect: true;
     in-out property <string> engine-polza-model: "openai/whisper-large-v3";
     in-out property <string> engine-polza-provider: "";
     in-out property <bool> engine-fallback-local: true;
@@ -254,12 +275,28 @@ export component MainWindow inherits Window {
 
     // ── Callbacks: Engine ──────────────────────────────────
     callback engine-changed(int);
+    callback local-subtab-changed(int);
     callback local-download-runtime();
     callback local-download-model(string);
     callback local-cancel-download(string);
     callback local-make-model-default(string);
     callback local-delete-model(string);
     callback local-backend-changed(int);
+    callback tiny-search-changed(string);
+    callback tiny-filter-changed(int);
+    callback tiny-select-visible();
+    callback tiny-clear-selection();
+    callback tiny-toggle-pack(string);
+    callback tiny-download-pack(string);
+    callback tiny-make-default(string);
+    callback tiny-delete-pack(string);
+    callback tiny-batch-download();
+    callback tiny-batch-delete();
+    callback tiny-download-all();
+    callback tiny-cancel-all();
+    callback tiny-retry-failed();
+    callback tiny-reset-filter();
+    callback tiny-auto-detect-toggled(bool);
     callback engine-polza-changed(string, string);
     callback engine-fallback-toggled(bool);
 
@@ -627,6 +664,9 @@ export component MainWindow inherits Window {
 
                             if root.active-section == 1: EnginePage {
                                 engine-index: root.engine-index;
+                                local-subtab-index: root.local-subtab-index;
+                                universal-count-text: root.universal-count-text;
+                                tiny-total-count-text: root.tiny-total-count-text;
                                 local-supported: root.local-supported;
                                 local-runtime-message: root.local-runtime-message;
                                 local-runtime-action: root.local-runtime-action;
@@ -636,6 +676,23 @@ export component MainWindow inherits Window {
                                 local-fallback-reason: root.local-fallback-reason;
                                 local-unload-label: root.local-unload-label;
                                 unload-dropdown-open: root.active-dropdown-id == "engine-unload";
+                                tiny-installed-summary: root.tiny-installed-summary;
+                                tiny-error-banner: root.tiny-error-banner;
+                                tiny-search <=> root.tiny-search;
+                                tiny-filter-index: root.tiny-filter-index;
+                                tiny-count-all: root.tiny-count-all;
+                                tiny-count-installed: root.tiny-count-installed;
+                                tiny-count-available: root.tiny-count-available;
+                                tiny-can-select-visible: root.tiny-can-select-visible;
+                                tiny-can-clear-selection: root.tiny-can-clear-selection;
+                                tiny-packs: root.tiny-packs;
+                                tiny-empty-text: root.tiny-empty-text;
+                                tiny-batch-info: root.tiny-batch-info;
+                                tiny-batch-download-text: root.tiny-batch-download-text;
+                                tiny-batch-delete-text: root.tiny-batch-delete-text;
+                                tiny-batch-all-text: root.tiny-batch-all-text;
+                                tiny-show-cancel-all: root.tiny-show-cancel-all;
+                                tiny-auto-detect <=> root.tiny-auto-detect;
                                 groq-model-label: root.groq-model-label;
                                 groq-dropdown-open: root.active-dropdown-id == "engine-groq";
                                 assemblyai-model-label: root.assemblyai-model-label;
@@ -647,6 +704,7 @@ export component MainWindow inherits Window {
                                 fallback-local <=> root.engine-fallback-local;
 
                                 engine-changed(i) => { root.engine-changed(i); }
+                                local-subtab-changed(i) => { root.local-subtab-changed(i); }
                                 download-runtime => { root.local-download-runtime(); }
                                 download-model(id) => { root.local-download-model(id); }
                                 cancel-download(id) => { root.local-cancel-download(id); }
@@ -654,6 +712,21 @@ export component MainWindow inherits Window {
                                 delete-model-clicked(id) => { root.local-delete-model(id); }
                                 backend-changed(i) => { root.local-backend-changed(i); }
                                 open-unload-dropdown(x, y, w, h) => { root.open-dropdown("engine-unload", x, y, w, h); }
+                                tiny-search-changed(v) => { root.tiny-search-changed(v); }
+                                tiny-filter-changed(i) => { root.tiny-filter-changed(i); }
+                                tiny-select-visible => { root.tiny-select-visible(); }
+                                tiny-clear-selection => { root.tiny-clear-selection(); }
+                                tiny-toggle-pack(id) => { root.tiny-toggle-pack(id); }
+                                tiny-download-pack(id) => { root.tiny-download-pack(id); }
+                                tiny-make-default(id) => { root.tiny-make-default(id); }
+                                tiny-delete-pack(id) => { root.tiny-delete-pack(id); }
+                                tiny-batch-download => { root.tiny-batch-download(); }
+                                tiny-batch-delete => { root.tiny-batch-delete(); }
+                                tiny-download-all => { root.tiny-download-all(); }
+                                tiny-cancel-all => { root.tiny-cancel-all(); }
+                                tiny-retry-failed => { root.tiny-retry-failed(); }
+                                tiny-reset-filter => { root.tiny-reset-filter(); }
+                                tiny-auto-detect-toggled(v) => { root.tiny-auto-detect-toggled(v); }
                                 open-groq-dropdown(x, y, w, h) => { root.open-dropdown("engine-groq", x, y, w, h); }
                                 open-assemblyai-dropdown(x, y, w, h) => { root.open-dropdown("engine-assemblyai", x, y, w, h); }
                                 polza-changed(m, p) => { root.engine-polza-changed(m, p); }

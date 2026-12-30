@@ -13,6 +13,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use super::catalog::{ModelSpec, HEADER_HASH, RUNTIME, TRANSCRIBE_VERSION};
+use super::tiny_catalog::{TinyHelperSpec, TinyPackSpec};
 
 /// Written last, after the runtime was unpacked and checked
 const COMPLETE_MARKER: &str = ".typr-complete";
@@ -61,6 +62,22 @@ impl Paths {
     pub fn runtime_download(&self) -> PathBuf {
         self.downloads().join(RUNTIME.file_name())
     }
+
+    pub fn tinyasr(&self) -> PathBuf {
+        self.root.join("tinyasr")
+    }
+
+    pub fn tiny_pack_file(&self, spec: &TinyPackSpec) -> PathBuf {
+        self.tinyasr().join(spec.unpacked_name())
+    }
+
+    pub fn tiny_helper_file(&self, spec: &TinyHelperSpec) -> PathBuf {
+        self.tinyasr().join(spec.unpacked)
+    }
+
+    pub fn tiny_download_file(&self, file_name: &str) -> PathBuf {
+        self.downloads().join(file_name)
+    }
 }
 
 pub fn part_path(path: &Path) -> PathBuf {
@@ -86,6 +103,58 @@ pub fn is_model_installed(paths: &Paths, model: &ModelSpec) -> bool {
 pub fn is_runtime_installed(paths: &Paths) -> bool {
     let dir = paths.runtime_dir();
     dir.join(COMPLETE_MARKER).is_file() && dir.join(LIBRARY_NAME).is_file()
+}
+
+pub fn is_tiny_pack_installed(paths: &Paths, spec: &TinyPackSpec) -> bool {
+    fs::metadata(paths.tiny_pack_file(spec))
+        .map(|m| m.is_file() && m.len() > 0)
+        .unwrap_or(false)
+}
+
+pub fn is_tiny_helper_installed(paths: &Paths, spec: &TinyHelperSpec) -> bool {
+    fs::metadata(paths.tiny_helper_file(spec))
+        .map(|m| m.is_file() && m.len() > 0)
+        .unwrap_or(false)
+}
+
+/// Decompresses a verified `.gz` file into `dest` via a sibling `.partial`
+/// file so a failed or interrupted unpack never leaves a corrupted model.
+pub fn unpack_gz_atomic(gz_path: &Path, dest: &Path) -> Result<(), String> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create {}: {}", parent.display(), e))?;
+    }
+    let staging = staging_dir(dest);
+    let _ = fs::remove_file(&staging);
+
+    let result = (|| -> Result<(), String> {
+        let input = fs::File::open(gz_path)
+            .map_err(|e| format!("Failed to open {}: {}", gz_path.display(), e))?;
+        let mut decoder = flate2::read::GzDecoder::new(io::BufReader::new(input));
+        let mut output = fs::File::create(&staging)
+            .map_err(|e| format!("Failed to create {}: {}", staging.display(), e))?;
+        let copied = io::copy(&mut decoder, &mut output)
+            .map_err(|e| format!("Failed to unpack {}: {}", gz_path.display(), e))?;
+        if copied == 0 {
+            return Err(format!("Unpacked file {} is empty", gz_path.display()));
+        }
+        output
+            .sync_all()
+            .map_err(|e| format!("Failed to flush {}: {}", staging.display(), e))?;
+        Ok(())
+    })();
+
+    if let Err(e) = result {
+        let _ = fs::remove_file(&staging);
+        return Err(e);
+    }
+
+    if dest.exists() {
+        let _ = fs::remove_file(dest);
+    }
+    fs::rename(&staging, dest)
+        .map_err(|e| format!("Failed to save {}: {}", dest.display(), e))?;
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]
@@ -311,6 +380,26 @@ mod tests {
         assert!(install_runtime(&paths, &bundle).is_err());
         assert!(!is_runtime_installed(&paths));
         assert!(!staging_dir(&paths.runtime_dir()).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_unpack_gz_atomic() {
+        use io::Write;
+        let dir = temp("typr_test_unpack_gz");
+        let gz = dir.join("sample.tzf.gz");
+        let dest = dir.join("tinyasr").join("sample.tzf");
+        {
+            let mut enc = flate2::write::GzEncoder::new(
+                fs::File::create(&gz).unwrap(),
+                flate2::Compression::fast(),
+            );
+            enc.write_all(b"tinyasr-payload").unwrap();
+            enc.finish().unwrap();
+        }
+        unpack_gz_atomic(&gz, &dest).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"tinyasr-payload");
+        assert!(!staging_dir(&dest).exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

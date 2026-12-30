@@ -17,10 +17,12 @@ pub mod download;
 pub mod ffi;
 pub mod hardware;
 pub mod runtime;
+pub mod tiny_catalog;
+pub mod tiny_engine;
 pub mod worker;
 
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -31,6 +33,8 @@ use catalog::{Backend, ModelSpec, MODELS, RUNTIME};
 use download::{DownloadError, Expected};
 use hardware::Hardware;
 use runtime::Paths;
+use tiny_catalog::{TinyHelperSpec, TinyPackSpec};
+use tiny_engine::LoadedTiny;
 use worker::{Worker, WorkerError};
 
 use crate::settings::Engine;
@@ -44,6 +48,8 @@ pub const CHANGED_EVENT: &str = "local-changed";
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 /// The components' download (models are "model:<id>")
 const RUNTIME_KEY: &str = "runtime";
+/// Maximum simultaneous TinyASR pack downloads
+const MAX_TINY_CONCURRENT: usize = 3;
 
 /// Local recognition works with the Windows x64 runtime only
 pub fn is_supported() -> bool {
@@ -75,6 +81,11 @@ struct LoadedModel {
     /// The backend that was asked for (the model may have fallen back to the CPU)
     requested: Backend,
     worker: Worker,
+}
+
+enum ActiveModel {
+    Gguf(LoadedModel),
+    Tiny(LoadedTiny),
 }
 
 /// The model in memory, as the UI shows it.
@@ -134,9 +145,21 @@ pub struct RuntimeStatus {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct TinyPackStatus {
+    pub id: String,
+    pub size: u64,
+    pub installed: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LocalStatus {
     pub supported: bool,
     pub models: Vec<ModelStatus>,
+    pub tiny_packs: Vec<TinyPackStatus>,
+    pub tiny_vad_installed: bool,
+    pub tiny_lid_installed: bool,
+    pub tiny_para_installed: bool,
     pub backends: Vec<BackendStatus>,
     pub recommended: Backend,
     pub runtime: RuntimeStatus,
@@ -156,8 +179,11 @@ struct Inner {
     hardware: OnceLock<Hardware>,
     /// Started as the recognition process (Typr's own executable)
     worker_exe: PathBuf,
-    /// The model in memory, locked for the whole of a load or a run
-    model: Mutex<Option<LoadedModel>>,
+    /// The model in memory (either GGUF worker or TinyASR), locked for the
+    /// whole of a load or a run
+    model: Mutex<Option<ActiveModel>>,
+    /// Cached spoken language identifier for TinyASR multi-pack / multi-lang detection
+    tiny_lid: Mutex<Option<tinyasr::lid::Model>>,
     /// Copy of `model` for the UI, readable while a load runs
     view: Mutex<Option<LoadedView>>,
     /// Bumped at every dictation; a pending unload fires only if unchanged
@@ -166,6 +192,8 @@ struct Inner {
     /// acceleration setting changes
     gpu_crash: Mutex<Option<String>>,
     downloads: Mutex<HashMap<String, Arc<DownloadJob>>>,
+    /// Queued TinyASR pack ids waiting for one of the concurrent download slots
+    tiny_queue: Mutex<VecDeque<String>>,
 }
 
 impl LocalEngine {
@@ -183,10 +211,12 @@ impl LocalEngine {
                 hardware: OnceLock::new(),
                 worker_exe: exe,
                 model: Mutex::new(None),
+                tiny_lid: Mutex::new(None),
                 view: Mutex::new(None),
                 generation: AtomicU64::new(0),
                 gpu_crash: Mutex::new(None),
                 downloads: Mutex::new(HashMap::new()),
+                tiny_queue: Mutex::new(VecDeque::new()),
             }),
         }
     }
@@ -226,6 +256,15 @@ impl LocalEngine {
             })
             .collect();
 
+        let tiny_packs = tiny_catalog::PACKS
+            .iter()
+            .map(|p| TinyPackStatus {
+                id: p.id.to_string(),
+                size: p.size,
+                installed: runtime::is_tiny_pack_installed(paths, p),
+            })
+            .collect();
+
         let backends = Backend::ALL
             .into_iter()
             .map(|backend| BackendStatus {
@@ -242,6 +281,10 @@ impl LocalEngine {
         LocalStatus {
             supported: is_supported(),
             models,
+            tiny_packs,
+            tiny_vad_installed: runtime::is_tiny_helper_installed(paths, &tiny_catalog::SILERO_VAD),
+            tiny_lid_installed: runtime::is_tiny_helper_installed(paths, &tiny_catalog::TINYLID),
+            tiny_para_installed: runtime::is_tiny_helper_installed(paths, &tiny_catalog::TINYPAR),
             backends,
             recommended: hardware.recommended(),
             runtime: RuntimeStatus {
@@ -259,8 +302,8 @@ impl LocalEngine {
     /// Makes `spec` the model in memory, on `backend`: starts a recognition
     /// process with it. The process falls back to the CPU itself when the
     /// GPU can't take the model; if it crashes on the GPU, a CPU one starts.
-    fn ensure_model(&self, slot: &mut Option<LoadedModel>, spec: &'static ModelSpec, backend: Backend) -> Result<(), String> {
-        if let Some(current) = slot.as_ref() {
+    fn ensure_model(&self, slot: &mut Option<ActiveModel>, spec: &'static ModelSpec, backend: Backend) -> Result<(), String> {
+        if let Some(ActiveModel::Gguf(current)) = slot.as_ref() {
             if current.spec.id == spec.id && current.requested == backend {
                 return Ok(());
             }
@@ -320,13 +363,92 @@ impl LocalEngine {
             device: placement.device,
             fallback: placement.fallback,
         });
-        *slot = Some(LoadedModel {
+        *slot = Some(ActiveModel::Gguf(LoadedModel {
             spec,
             requested: backend,
             worker,
-        });
+        }));
         self.notify_changed();
         Ok(())
+    }
+
+    fn ensure_tiny_pack(
+        &self,
+        slot: &mut Option<ActiveModel>,
+        spec: &'static TinyPackSpec,
+    ) -> Result<(), String> {
+        if let Some(ActiveModel::Tiny(current)) = slot.as_ref() {
+            if current.spec.id == spec.id {
+                return Ok(());
+            }
+        }
+        self.free_model(slot, "another TinyASR pack was chosen");
+
+        let paths = self.paths();
+        if !runtime::is_tiny_pack_installed(paths, spec) {
+            return Err(format!(
+                "TinyASR pack '{}' isn't downloaded yet. Download it in Engine → Local → TinyASR",
+                spec.id
+            ));
+        }
+        let vad_path = paths.tiny_helper_file(&tiny_catalog::SILERO_VAD);
+        if !runtime::is_tiny_helper_installed(paths, &tiny_catalog::SILERO_VAD) {
+            self.fetch_missing_tiny_helpers(false);
+            return Err(
+                "Silero VAD for TinyASR is being downloaded. Try again in a moment".to_string(),
+            );
+        }
+        let para_path = runtime::is_tiny_helper_installed(paths, &tiny_catalog::TINYPAR)
+            .then(|| paths.tiny_helper_file(&tiny_catalog::TINYPAR));
+        let started = Instant::now();
+        let loaded = LoadedTiny::load(
+            spec,
+            &paths.tiny_pack_file(spec),
+            &vad_path,
+            para_path.as_deref(),
+        )?;
+        log::info!(
+            "TinyASR '{}' loaded on CPU in {} ms",
+            spec.id,
+            started.elapsed().as_millis()
+        );
+        *lock(&self.inner.view) = Some(LoadedView {
+            model: tiny_catalog::model_key(spec.id),
+            name: format!("TinyASR · {}", spec.id),
+            backend: Backend::Cpu.label().to_string(),
+            device: "CPU".to_string(),
+            fallback: None,
+        });
+        *slot = Some(ActiveModel::Tiny(loaded));
+        self.notify_changed();
+        Ok(())
+    }
+
+    fn ensure_tiny_lid(&self) -> Result<(), String> {
+        let mut guard = lock(&self.inner.tiny_lid);
+        if guard.is_some() {
+            return Ok(());
+        }
+        let paths = self.paths();
+        if !runtime::is_tiny_helper_installed(paths, &tiny_catalog::TINYLID)
+            || !runtime::is_tiny_helper_installed(paths, &tiny_catalog::SILERO_VAD)
+        {
+            return Err("tinylid or Silero VAD is not downloaded".to_string());
+        }
+        let lid = tiny_engine::load_lid(
+            &paths.tiny_helper_file(&tiny_catalog::TINYLID),
+            &paths.tiny_helper_file(&tiny_catalog::SILERO_VAD),
+        )?;
+        *guard = Some(lid);
+        Ok(())
+    }
+
+    fn installed_tiny_specs(&self) -> Vec<&'static TinyPackSpec> {
+        let paths = self.paths();
+        tiny_catalog::PACKS
+            .iter()
+            .filter(|p| runtime::is_tiny_pack_installed(paths, p))
+            .collect()
     }
 
     fn start_worker(&self, spec: &ModelSpec, backend: Backend) -> Result<Worker, WorkerError> {
@@ -348,14 +470,22 @@ impl LocalEngine {
         Ok(worker)
     }
 
-    /// Ends the recognition process, which frees everything it loaded.
-    fn free_model(&self, slot: &mut Option<LoadedModel>, reason: &str) {
+    /// Ends the recognition process or drops the TinyASR pack, freeing memory.
+    fn free_model(&self, slot: &mut Option<ActiveModel>, reason: &str) {
         let Some(current) = slot.take() else {
             return;
         };
-        drop(current.worker);
+        let label = match current {
+            ActiveModel::Gguf(model) => {
+                let name = model.spec.name.to_string();
+                drop(model.worker);
+                name
+            }
+            ActiveModel::Tiny(tiny) => format!("TinyASR '{}'", tiny.spec.id),
+        };
+        *lock(&self.inner.tiny_lid) = None;
         *lock(&self.inner.view) = None;
-        log::info!("{} unloaded from memory ({})", current.spec.name, reason);
+        log::info!("{} unloaded from memory ({})", label, reason);
         self.notify_changed();
     }
 
@@ -366,11 +496,90 @@ impl LocalEngine {
     }
 
     /// Loads the chosen model if needed. Blocking.
-    fn prepare(&self, model: &str, backend_choice: &str) -> Result<(), String> {
+    fn prepare(&self, model: &str, backend_choice: &str, tiny_auto_detect: bool) -> Result<(), String> {
+        if let Some(pack_id) = tiny_catalog::strip_prefix(model) {
+            let installed = self.installed_tiny_specs();
+            let chosen = tiny_catalog::pack(pack_id)
+                .filter(|p| runtime::is_tiny_pack_installed(self.paths(), p))
+                .or_else(|| installed.first().copied())
+                .ok_or_else(|| {
+                    format!(
+                        "TinyASR pack '{}' isn't downloaded yet. Download it in Engine → Local → TinyASR",
+                        pack_id
+                    )
+                })?;
+            if tiny_auto_detect
+                && (installed.len() >= 2 || chosen.codes.len() > 1)
+                && runtime::is_tiny_helper_installed(self.paths(), &tiny_catalog::TINYLID)
+            {
+                let _ = self.ensure_tiny_lid();
+            }
+            let mut slot = lock(&self.inner.model);
+            return self.ensure_tiny_pack(&mut slot, chosen);
+        }
         let backend = self.hardware().resolve(backend_choice);
         let spec = Self::model_for(model);
         let mut slot = lock(&self.inner.model);
         self.ensure_model(&mut slot, spec, backend)
+    }
+
+    fn transcribe_tiny_blocking(
+        &self,
+        pack_id: &str,
+        language: Option<&str>,
+        auto_detect: bool,
+        samples: &[f32],
+    ) -> Result<String, String> {
+        let installed = self.installed_tiny_specs();
+        if installed.is_empty() {
+            return Err(format!(
+                "TinyASR pack '{}' isn't downloaded yet. Download it in Engine → Local → TinyASR",
+                pack_id
+            ));
+        }
+        let preferred = tiny_catalog::pack(pack_id)
+            .filter(|p| runtime::is_tiny_pack_installed(self.paths(), p))
+            .unwrap_or(installed[0]);
+
+        let needs_lid = auto_detect && (installed.len() >= 2 || preferred.codes.len() > 1);
+        if needs_lid && !runtime::is_tiny_helper_installed(self.paths(), &tiny_catalog::TINYLID) {
+            self.fetch_missing_tiny_helpers(true);
+        }
+        let lid_ready = needs_lid && self.ensure_tiny_lid().is_ok();
+
+        let (chosen_spec, forced_lang) = if lid_ready && installed.len() >= 2 {
+            let guard = lock(&self.inner.tiny_lid);
+            if let Some(lid) = guard.as_ref() {
+                if let Some((spec, code)) = tiny_engine::detect_pack_and_lang(lid, samples, &installed) {
+                    (spec, Some(code))
+                } else {
+                    (preferred, None)
+                }
+            } else {
+                (preferred, None)
+            }
+        } else {
+            (preferred, None)
+        };
+
+        let mut slot = lock(&self.inner.model);
+        self.ensure_tiny_pack(&mut slot, chosen_spec)?;
+        let Some(ActiveModel::Tiny(loaded)) = slot.as_ref() else {
+            return Err("TinyASR pack failed to stay loaded".to_string());
+        };
+        let lang = match forced_lang {
+            Some(code) => code,
+            None => {
+                let lid_guard = lock(&self.inner.tiny_lid);
+                tiny_engine::choose_lang_in_pack(loaded, lid_guard.as_ref(), language, samples)
+            }
+        };
+        log::info!(
+            "TinyASR transcribing with '{}' (lang: {})",
+            loaded.spec.id,
+            lang
+        );
+        loaded.transcribe(&lang, samples)
     }
 
     fn transcribe_blocking(
@@ -378,14 +587,20 @@ impl LocalEngine {
         model: &str,
         backend_choice: &str,
         language: Option<&str>,
+        tiny_auto_detect: bool,
         samples: &[f32],
     ) -> Result<String, String> {
+        if let Some(pack_id) = tiny_catalog::strip_prefix(model) {
+            return self.transcribe_tiny_blocking(pack_id, language, tiny_auto_detect, samples);
+        }
         let backend = self.hardware().resolve(backend_choice);
         let spec = Self::model_for(model);
         let mut slot = lock(&self.inner.model);
         self.ensure_model(&mut slot, spec, backend)?;
 
-        let current = slot.as_mut().expect("ensure_model leaves a model loaded");
+        let Some(ActiveModel::Gguf(current)) = slot.as_mut() else {
+            return Err("Local model failed to stay loaded".to_string());
+        };
         let result = current.worker.transcribe(samples, language);
         let placement = current.worker.placement().clone();
         match result {
@@ -414,7 +629,9 @@ impl LocalEngine {
                 );
                 *lock(&self.inner.gpu_crash) = Some(format!("{} crashed ({})", placement.backend, reason));
                 self.ensure_model(&mut slot, spec, backend)?;
-                let current = slot.as_mut().expect("ensure_model leaves a model loaded");
+                let Some(ActiveModel::Gguf(current)) = slot.as_mut() else {
+                    return Err("Local model failed to restart on CPU".to_string());
+                };
                 current.worker.transcribe(samples, language).map_err(|e| e.message().to_string())
             }
         }
@@ -427,6 +644,7 @@ impl LocalEngine {
         model: &str,
         backend: &str,
         language: Option<&str>,
+        tiny_auto_detect: bool,
         samples: Vec<f32>,
     ) -> Result<String, String> {
         let engine = self.clone();
@@ -434,7 +652,13 @@ impl LocalEngine {
         let backend = backend.to_string();
         let language = language.map(str::to_string);
         tokio::task::spawn_blocking(move || {
-            engine.transcribe_blocking(&model, &backend, language.as_deref(), &samples)
+            engine.transcribe_blocking(
+                &model,
+                &backend,
+                language.as_deref(),
+                tiny_auto_detect,
+                &samples,
+            )
         })
         .await
         .map_err(|e| format!("Local recognition stopped unexpectedly: {}", e))?
@@ -443,16 +667,35 @@ impl LocalEngine {
     /// A downloaded model that can stand in when a cloud engine fails:
     /// `preferred` if it is downloaded, else the first downloaded one.
     /// `None` when nothing local can run.
-    pub fn fallback_model(&self, preferred: &str) -> Option<&'static str> {
+    pub fn fallback_model(&self, preferred: &str) -> Option<String> {
         let paths = self.paths();
-        if !is_supported() || !runtime::is_runtime_installed(paths) {
-            return None;
+        if let Some(pack_id) = tiny_catalog::strip_prefix(preferred) {
+            if runtime::is_tiny_helper_installed(paths, &tiny_catalog::SILERO_VAD) {
+                if let Some(spec) = tiny_catalog::pack(pack_id) {
+                    if runtime::is_tiny_pack_installed(paths, spec) {
+                        return Some(tiny_catalog::model_key(spec.id));
+                    }
+                }
+            }
         }
-        catalog::model(preferred)
-            .into_iter()
-            .chain(MODELS.iter())
-            .find(|spec| runtime::is_model_installed(paths, spec))
-            .map(|spec| spec.id)
+        if is_supported() && runtime::is_runtime_installed(paths) {
+            if let Some(spec) = catalog::model(preferred)
+                .into_iter()
+                .chain(MODELS.iter())
+                .find(|spec| runtime::is_model_installed(paths, spec))
+            {
+                return Some(spec.id.to_string());
+            }
+        }
+        if runtime::is_tiny_helper_installed(paths, &tiny_catalog::SILERO_VAD) {
+            if let Some(spec) = tiny_catalog::PACKS
+                .iter()
+                .find(|p| runtime::is_tiny_pack_installed(paths, p))
+            {
+                return Some(tiny_catalog::model_key(spec.id));
+            }
+        }
+        None
     }
 
     /// Whether a model is in memory now.
@@ -462,13 +705,13 @@ impl LocalEngine {
 
     /// A dictation started: load the model while the user speaks, so the
     /// transcription doesn't wait for it. Errors surface at transcription.
-    pub fn preload(&self, model: &str, backend: &str) {
+    pub fn preload(&self, model: &str, backend: &str, tiny_auto_detect: bool) {
         self.inner.generation.fetch_add(1, Ordering::SeqCst);
         let engine = self.clone();
         let model = model.to_string();
         let backend = backend.to_string();
         app::spawn_blocking(move || {
-            if let Err(e) = engine.prepare(&model, &backend) {
+            if let Err(e) = engine.prepare(&model, &backend, tiny_auto_detect) {
                 log::debug!("Model not preloaded: {}", e);
             }
         });
@@ -525,6 +768,9 @@ impl LocalEngine {
             self.unload("another model or backend was chosen");
         } else if is_local && old.local_unload != new.local_unload {
             self.schedule_unload(&new.local_unload);
+        }
+        if !old.tiny_auto_detect && new.tiny_auto_detect && !self.installed_tiny_specs().is_empty() {
+            self.fetch_missing_tiny_helpers(true);
         }
     }
 
@@ -601,12 +847,42 @@ impl LocalEngine {
         }
         lock(&self.inner.downloads).remove(key);
         self.notify_changed();
+        if key.starts_with(tiny_catalog::TINY_PREFIX) {
+            self.drain_tiny_queue();
+        }
     }
 
     pub fn cancel_download(&self, key: &str) {
+        if let Some(pack_id) = tiny_catalog::strip_prefix(key) {
+            let mut queue = lock(&self.inner.tiny_queue);
+            if let Some(pos) = queue.iter().position(|id| id == pack_id) {
+                queue.remove(pos);
+                drop(queue);
+                lock(&self.inner.downloads).remove(key);
+                self.notify_changed();
+                return;
+            }
+        }
         if let Some(job) = lock(&self.inner.downloads).get(key) {
             job.cancel.store(true, Ordering::SeqCst);
         }
+    }
+
+    pub fn cancel_all_tiny_downloads(&self) {
+        let queued: Vec<String> = lock(&self.inner.tiny_queue).drain(..).collect();
+        let mut downloads = lock(&self.inner.downloads);
+        for id in queued {
+            downloads.remove(&tiny_catalog::model_key(&id));
+        }
+        for (key, job) in downloads.iter() {
+            if key.starts_with(tiny_catalog::TINY_PREFIX)
+                || key.starts_with("tiny-helper:")
+            {
+                job.cancel.store(true, Ordering::SeqCst);
+            }
+        }
+        drop(downloads);
+        self.notify_changed();
     }
 
     pub fn download_model(&self, id: &str) -> Result<(), String> {
@@ -673,6 +949,238 @@ impl LocalEngine {
         if MODELS.iter().any(|m| runtime::is_model_installed(self.paths(), m)) {
             self.fetch_missing_runtime();
         }
+        if !self.installed_tiny_specs().is_empty() {
+            self.fetch_missing_tiny_helpers(false);
+        }
+    }
+
+    /// Starts downloading any missing TinyASR helper (`silero_vad` always,
+    /// `tinypar` always, `tinylid` when `include_lid` is true).
+    pub fn fetch_missing_tiny_helpers(&self, include_lid: bool) {
+        let helpers: Vec<&'static TinyHelperSpec> = if include_lid {
+            vec![
+                &tiny_catalog::SILERO_VAD,
+                &tiny_catalog::TINYPAR,
+                &tiny_catalog::TINYLID,
+            ]
+        } else {
+            vec![&tiny_catalog::SILERO_VAD, &tiny_catalog::TINYPAR]
+        };
+        for spec in helpers {
+            if runtime::is_tiny_helper_installed(self.paths(), spec) {
+                continue;
+            }
+            let key = format!("tiny-helper:{}", spec.id);
+            if lock(&self.inner.downloads).contains_key(&key) {
+                continue;
+            }
+            if let Ok(job) = self.start_job(&key) {
+                log::info!("Downloading TinyASR helper {}", spec.file);
+                let engine = self.clone();
+                app::spawn(async move {
+                    let result = engine.fetch_tiny_helper(&job, spec).await;
+                    engine.finish_job(&key, &job, result);
+                });
+            }
+        }
+    }
+
+    async fn fetch_tiny_helper(
+        &self,
+        job: &DownloadJob,
+        spec: &'static TinyHelperSpec,
+    ) -> Result<(), DownloadError> {
+        let client = download::client()?;
+        let gz = self.paths().tiny_download_file(spec.file);
+        let part = runtime::part_path(&gz);
+        let expected = Expected {
+            size: spec.size,
+            sha256: spec.sha256,
+        };
+        let result = download::fetch(&client, &spec.url(), &part, &expected, &job.cancel, |done, total| {
+            self.report(job, done, total)
+        })
+        .await;
+        if result == Err(DownloadError::Cancelled) {
+            let _ = tokio::fs::remove_file(&part).await;
+        }
+        result?;
+        tokio::fs::rename(&part, &gz)
+            .await
+            .map_err(|e| format!("Failed to save {}: {}", gz.display(), e))?;
+        self.set_state(job, "installing", None);
+        let dest = self.paths().tiny_helper_file(spec);
+        let gz_clone = gz.clone();
+        let unpacked = tokio::task::spawn_blocking(move || runtime::unpack_gz_atomic(&gz_clone, &dest))
+            .await
+            .map_err(|e| format!("Unpack stopped unexpectedly: {}", e))?;
+        let _ = tokio::fs::remove_file(&gz).await;
+        unpacked?;
+        Ok(())
+    }
+
+    fn active_tiny_downloads(&self) -> usize {
+        let queue_len = lock(&self.inner.tiny_queue).len();
+        let total = lock(&self.inner.downloads)
+            .keys()
+            .filter(|k| k.starts_with(tiny_catalog::TINY_PREFIX))
+            .count();
+        total.saturating_sub(queue_len)
+    }
+
+    fn spawn_tiny_pack(&self, spec: &'static TinyPackSpec, job: Arc<DownloadJob>) {
+        log::info!(
+            "Downloading TinyASR pack '{}' ({:.1} MB)",
+            spec.id,
+            spec.size as f64 / (1024.0 * 1024.0)
+        );
+        let key = tiny_catalog::model_key(spec.id);
+        let engine = self.clone();
+        app::spawn(async move {
+            let result = engine.fetch_tiny_pack(&job, spec).await;
+            engine.finish_job(&key, &job, result);
+        });
+    }
+
+    fn drain_tiny_queue(&self) {
+        loop {
+            if self.active_tiny_downloads() >= MAX_TINY_CONCURRENT {
+                return;
+            }
+            let next_id = lock(&self.inner.tiny_queue).pop_front();
+            let Some(id) = next_id else {
+                return;
+            };
+            let Some(spec) = tiny_catalog::pack(&id) else {
+                lock(&self.inner.downloads).remove(&tiny_catalog::model_key(&id));
+                continue;
+            };
+            if runtime::is_tiny_pack_installed(self.paths(), spec) {
+                lock(&self.inner.downloads).remove(&tiny_catalog::model_key(&id));
+                self.notify_changed();
+                continue;
+            }
+            let key = tiny_catalog::model_key(&id);
+            let job = lock(&self.inner.downloads).get(&key).cloned();
+            if let Some(job) = job {
+                self.spawn_tiny_pack(spec, job);
+            }
+        }
+    }
+
+    pub fn download_tiny_pack(&self, id: &str, include_lid: bool) -> Result<(), String> {
+        let spec = tiny_catalog::pack(id).ok_or_else(|| format!("Unknown TinyASR pack: {}", id))?;
+        if runtime::is_tiny_pack_installed(self.paths(), spec) {
+            return Ok(());
+        }
+        let key = tiny_catalog::model_key(spec.id);
+        let job = self.start_job(&key)?;
+        self.fetch_missing_tiny_helpers(include_lid);
+        if self.active_tiny_downloads() <= MAX_TINY_CONCURRENT {
+            self.spawn_tiny_pack(spec, job);
+        } else {
+            lock(&self.inner.tiny_queue).push_back(spec.id.to_string());
+        }
+        Ok(())
+    }
+
+    pub fn download_tiny_packs(&self, ids: &[String], include_lid: bool) {
+        let mut added = false;
+        for id in ids {
+            let Some(spec) = tiny_catalog::pack(id) else {
+                continue;
+            };
+            if runtime::is_tiny_pack_installed(self.paths(), spec) {
+                continue;
+            }
+            let key = tiny_catalog::model_key(spec.id);
+            let mut downloads = lock(&self.inner.downloads);
+            if downloads.contains_key(&key) {
+                continue;
+            }
+            let job = Arc::new(DownloadJob {
+                cancel: AtomicBool::new(false),
+                progress: Mutex::new(DownloadProgress {
+                    key: key.clone(),
+                    state: "downloading".to_string(),
+                    downloaded: 0,
+                    total: Some(spec.size),
+                    error: None,
+                }),
+                last_emit: Mutex::new(None),
+            });
+            downloads.insert(key, job.clone());
+            drop(downloads);
+            lock(&self.inner.tiny_queue).push_back(spec.id.to_string());
+            self.emit_progress(&job, true);
+            added = true;
+        }
+        if added {
+            self.fetch_missing_tiny_helpers(include_lid);
+            self.drain_tiny_queue();
+        }
+    }
+
+    async fn fetch_tiny_pack(
+        &self,
+        job: &DownloadJob,
+        spec: &'static TinyPackSpec,
+    ) -> Result<(), DownloadError> {
+        let client = download::client()?;
+        let gz = self.paths().tiny_download_file(spec.file);
+        let part = runtime::part_path(&gz);
+        let expected = Expected {
+            size: spec.size,
+            sha256: spec.sha256,
+        };
+        let result = download::fetch(&client, &spec.url(), &part, &expected, &job.cancel, |done, total| {
+            self.report(job, done, total)
+        })
+        .await;
+        if result == Err(DownloadError::Cancelled) {
+            let _ = tokio::fs::remove_file(&part).await;
+        }
+        result?;
+        tokio::fs::rename(&part, &gz)
+            .await
+            .map_err(|e| format!("Failed to save {}: {}", gz.display(), e))?;
+        self.set_state(job, "installing", None);
+        let dest = self.paths().tiny_pack_file(spec);
+        let gz_clone = gz.clone();
+        let unpacked = tokio::task::spawn_blocking(move || runtime::unpack_gz_atomic(&gz_clone, &dest))
+            .await
+            .map_err(|e| format!("Unpack stopped unexpectedly: {}", e))?;
+        let _ = tokio::fs::remove_file(&gz).await;
+        unpacked?;
+        Ok(())
+    }
+
+    pub fn delete_tiny_pack(&self, id: &str) -> Result<(), String> {
+        let spec = tiny_catalog::pack(id).ok_or_else(|| format!("Unknown TinyASR pack: {}", id))?;
+        {
+            let mut slot = lock(&self.inner.model);
+            if matches!(slot.as_ref(), Some(ActiveModel::Tiny(t)) if t.spec.id == spec.id) {
+                self.free_model(&mut slot, "the TinyASR pack was deleted");
+            }
+        }
+        let path = self.paths().tiny_pack_file(spec);
+        if path.exists() {
+            std::fs::remove_file(&path)
+                .map_err(|e| format!("Failed to delete {}: {}", path.display(), e))?;
+        }
+        let gz = self.paths().tiny_download_file(spec.file);
+        let _ = std::fs::remove_file(&gz);
+        let _ = std::fs::remove_file(runtime::part_path(&gz));
+        log::info!("TinyASR pack '{}' deleted", spec.id);
+        self.notify_changed();
+        Ok(())
+    }
+
+    pub fn delete_tiny_packs(&self, ids: &[String]) -> Result<(), String> {
+        for id in ids {
+            self.delete_tiny_pack(id)?;
+        }
+        Ok(())
     }
 
     /// Starts downloading the components unless they are there or on the way.
@@ -741,7 +1249,7 @@ impl LocalEngine {
         let spec = catalog::model(id).ok_or_else(|| format!("Unknown model: {}", id))?;
         {
             let mut slot = lock(&self.inner.model);
-            if slot.as_ref().map_or(false, |m| m.spec.id == spec.id) {
+            if matches!(slot.as_ref(), Some(ActiveModel::Gguf(m)) if m.spec.id == spec.id) {
                 self.free_model(&mut slot, "the model was deleted");
             }
         }
@@ -817,10 +1325,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let engine = LocalEngine::new(Paths::new(root));
         let error = engine
-            .transcribe_blocking(catalog::DEFAULT_MODEL, "cpu", None, &[0.0; 16000])
+            .transcribe_blocking(catalog::DEFAULT_MODEL, "cpu", None, true, &[0.0; 16000])
             .unwrap_err();
         if is_supported() {
             assert!(error.contains("isn't downloaded yet"), "{}", error);
         }
+    }
+
+    #[test]
+    fn test_tiny_status_and_missing_error() {
+        let root = std::env::temp_dir().join("typr_test_tiny_status");
+        let _ = std::fs::remove_dir_all(&root);
+        let engine = LocalEngine::new(Paths::new(root.clone()));
+        let status = engine.status();
+        assert_eq!(status.tiny_packs.len(), 38);
+        assert!(status.tiny_packs.iter().all(|p| !p.installed));
+        let err = engine
+            .transcribe_blocking("tiny:en-ru-uk", "cpu", None, true, &[0.0; 16000])
+            .unwrap_err();
+        assert!(err.contains("isn't downloaded yet"), "{}", err);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

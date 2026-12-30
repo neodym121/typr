@@ -308,7 +308,7 @@ mod tests {
             let win = platform::current().expect("current NativeMainWindow");
             win.open().expect("open NativeMainWindow offscreen");
 
-            w.set_app_version("4.1.1".into());
+            w.set_app_version("4.2.0".into());
             w.set_status_state("ready".into());
             w.set_status_label("Готов".into());
             w.set_update_badge_text("Доступна v3.9".into());
@@ -424,11 +424,83 @@ mod tests {
                 frames.push(changed);
             };
 
-            // All 6 main pages (including Engine Local + Cloud subviews)
+            // All 6 main pages (including Engine Local Universal + TinyASR + Cloud subviews)
             for section in 0..=5 {
                 w.set_active_section(section);
                 if section == 1 {
                     w.set_engine_index(0);
+                    w.set_local_subtab_index(0);
+                    render_step();
+                    w.set_local_subtab_index(1);
+                    w.set_tiny_installed_summary("Установлено: 1 из 38 (31.9 МБ)".into());
+                    w.set_tiny_count_all("38".into());
+                    w.set_tiny_count_installed("1".into());
+                    w.set_tiny_count_available("37".into());
+                    w.set_tiny_batch_info("2 к загрузке (66.8 МБ)".into());
+                    w.set_tiny_batch_download_text("Скачать".into());
+                    w.set_tiny_packs(ModelRc::from(Rc::new(VecModel::from(vec![
+                        ui::TinyPackItem {
+                            id: "en-ru-uk".into(),
+                            name: "Английский, русский, украинский".into(),
+                            size_text: "31.9 МБ".into(),
+                            selected: false,
+                            installed: true,
+                            is_default: false,
+                            downloading: false,
+                            installing: false,
+                            indeterminate: false,
+                            progress: 0.0,
+                            progress_text: "".into(),
+                            confirming_delete: false,
+                            error: "".into(),
+                        },
+                        ui::TinyPackItem {
+                            id: "fr-de".into(),
+                            name: "Французский, немецкий".into(),
+                            size_text: "30.8 МБ".into(),
+                            selected: true,
+                            installed: false,
+                            is_default: false,
+                            downloading: false,
+                            installing: false,
+                            indeterminate: false,
+                            progress: 0.0,
+                            progress_text: "".into(),
+                            confirming_delete: false,
+                            error: "".into(),
+                        },
+                        ui::TinyPackItem {
+                            id: "kk-ky".into(),
+                            name: "Казахский, киргизский".into(),
+                            size_text: "36.0 МБ".into(),
+                            selected: true,
+                            installed: false,
+                            is_default: false,
+                            downloading: true,
+                            installing: false,
+                            indeterminate: false,
+                            progress: 0.58,
+                            progress_text: "20.9 МБ / 36.0 МБ".into(),
+                            confirming_delete: false,
+                            error: "".into(),
+                        },
+                        ui::TinyPackItem {
+                            id: "pl-cs-sk".into(),
+                            name: "Польский, чешский, словацкий".into(),
+                            size_text: "30.3 МБ".into(),
+                            selected: false,
+                            installed: false,
+                            is_default: false,
+                            downloading: false,
+                            installing: false,
+                            indeterminate: false,
+                            progress: 0.0,
+                            progress_text: "".into(),
+                            confirming_delete: false,
+                            error: "".into(),
+                        },
+                    ]))));
+                    strings::apply(&w, "ru");
                     render_step();
                     w.set_engine_index(1);
                 }

@@ -88,9 +88,15 @@ pub fn model_label(settings: &Settings) -> String {
         if model.is_empty() { default.to_string() } else { model.to_string() }
     };
     match settings.engine {
-        Engine::Local => crate::local::catalog::model(&settings.local_model)
-            .map(|spec| spec.name.to_string())
-            .unwrap_or_else(|| named(&settings.local_model, crate::local::catalog::DEFAULT_MODEL)),
+        Engine::Local => {
+            if let Some(pack_id) = crate::local::tiny_catalog::strip_prefix(&settings.local_model) {
+                format!("TinyASR · {}", pack_id)
+            } else {
+                crate::local::catalog::model(&settings.local_model)
+                    .map(|spec| spec.name.to_string())
+                    .unwrap_or_else(|| named(&settings.local_model, crate::local::catalog::DEFAULT_MODEL))
+            }
+        }
         Engine::Groq => format!("Groq · {}", named(&settings.groq_model, "whisper-large-v3-turbo")),
         Engine::AssemblyAi => format!("AssemblyAI · {}", named(&settings.assemblyai_model, "universal-3-5-pro")),
         Engine::Polza => format!("Polza · {}", named(&settings.polza_model, "openai/whisper-large-v3")),
