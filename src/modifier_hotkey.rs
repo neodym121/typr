@@ -437,6 +437,16 @@ mod imp {
             }
         }
     }
+
+    /// True while a lone left Alt hotkey is held and hidden from the app in
+    /// front, so synthetic input must not release or re-press `VK_LMENU`.
+    pub fn is_left_alt_hidden() -> bool {
+        let bindings = lock(&BINDINGS);
+        bindings
+            .iter()
+            .flatten()
+            .any(|b| b.hide_alt && (b.chord.held & super::ALT != 0))
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -455,6 +465,10 @@ mod imp {
     pub fn stop(_slot: Slot) {}
 
     pub fn note_other_key() {}
+
+    pub fn is_left_alt_hidden() -> bool {
+        false
+    }
 }
 
 /// Makes `modifiers` the hotkey of `slot`: `handler` gets its signals, one
@@ -486,6 +500,11 @@ pub fn stop_all() {
 /// spoiled, so letting its keys go doesn't fire it.
 pub fn note_other_key() {
     imp::note_other_key();
+}
+
+/// True while a lone left Alt hotkey is held and hidden from the app in front.
+pub fn is_left_alt_hidden() -> bool {
+    imp::is_left_alt_hidden()
 }
 
 #[cfg(test)]

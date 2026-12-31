@@ -126,6 +126,7 @@ export component EnginePage inherits VerticalLayout {
     in property <string> tiny-batch-all-text: "";
     in property <bool> tiny-show-cancel-all: false;
     in-out property <bool> tiny-auto-detect: true;
+    in-out property <bool> tiny-realtime: false;
 
     // Cloud panel state
     in property <string> groq-model-label: "Whisper Large v3 Turbo";
@@ -164,6 +165,7 @@ export component EnginePage inherits VerticalLayout {
     callback tiny-retry-failed();
     callback tiny-reset-filter();
     callback tiny-auto-detect-toggled(bool);
+    callback tiny-realtime-toggled(bool);
     callback open-groq-dropdown(length, length, length, length);
     callback open-assemblyai-dropdown(length, length, length, length);
     callback polza-changed(string, string);
@@ -408,7 +410,10 @@ export component EnginePage inherits VerticalLayout {
         }
 
         // ── TinyASR Language Packs (embedded CPU runtime) ─
-        if root.local-subtab-index == 1: Card {
+        if root.local-subtab-index == 1: VerticalLayout {
+            spacing: 12px;
+
+            Card {
             VerticalLayout {
                 padding-top: 14px;
                 padding-bottom: 12px;
@@ -542,7 +547,7 @@ export component EnginePage inherits VerticalLayout {
 
             // Inset scrollable pack checklist + batch footer bar
             VerticalLayout {
-                padding-bottom: 12px;
+                padding-bottom: 16px;
 
                 Rectangle {
                     border-radius: 8px;
@@ -809,19 +814,26 @@ export component EnginePage inherits VerticalLayout {
                 }
             }
             }
-
-            Rectangle {
-                height: 1px;
-                background: Theme.border;
             }
 
-            PrefRow {
-                name: Strings.tiny-auto-detect;
-                hint: Strings.tiny-auto-detect-hint;
-                show-divider: false;
-                ToggleSwitch {
-                    checked <=> root.tiny-auto-detect;
-                    toggled(v) => { root.tiny-auto-detect-toggled(v); }
+            Card {
+                PrefRow {
+                    name: Strings.tiny-auto-detect;
+                    hint: Strings.tiny-auto-detect-hint;
+                    ToggleSwitch {
+                        checked <=> root.tiny-auto-detect;
+                        toggled(v) => { root.tiny-auto-detect-toggled(v); }
+                    }
+                }
+
+                PrefRow {
+                    name: Strings.tiny-realtime;
+                    hint: Strings.tiny-realtime-hint;
+                    show-divider: false;
+                    ToggleSwitch {
+                        checked <=> root.tiny-realtime;
+                        toggled(v) => { root.tiny-realtime-toggled(v); }
+                    }
                 }
             }
         }

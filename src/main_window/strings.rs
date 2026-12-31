@@ -95,6 +95,8 @@ pub fn apply(ui: &super::ui::MainWindow, lang: &str) {
     s.set_tiny_batch_cancel_all(t(lang, "tiny.batchCancelAll").into());
     s.set_tiny_auto_detect(t(lang, "tiny.autoDetect").into());
     s.set_tiny_auto_detect_hint(t(lang, "tiny.autoDetectHint").into());
+    s.set_tiny_realtime(t(lang, "tiny.realtime").into());
+    s.set_tiny_realtime_hint(t(lang, "tiny.realtimeHint").into());
     s.set_post_title(t(lang, "post.title").into());
     s.set_post_desc(t(lang, "post.desc").into());
     s.set_post_enabled(t(lang, "post.enabled").into());

@@ -25,8 +25,8 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $toml = Get-Content src-tauri/Cargo.toml -Raw
-          if ($toml -notmatch '(?m)^version = "([^"]+)"') { throw "Version not found in src-tauri/Cargo.toml" }
+          $toml = Get-Content Cargo.toml -Raw
+          if ($toml -notmatch '(?m)^version = "([^"]+)"') { throw "Version not found in Cargo.toml" }
           $version = $Matches[1]
           $tree = [char]::ConvertFromUtf32(0x1F384)
           $releaseName = if ($env:GITHUB_REF_NAME -eq "v4.2.0") { "Typr $version · New Year Edition $tree" } else { "Typr $version" }
@@ -37,7 +37,7 @@ jobs:
       - name: Build release executable
         shell: pwsh
         run: |
-          cargo build --release --locked --manifest-path src-tauri/Cargo.toml
+          cargo build --release --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Locate WiX Toolset
@@ -70,9 +70,9 @@ jobs:
           APP_VERSION: ${{ steps.version.outputs.version }}
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
-          $source = Join-Path $env:GITHUB_WORKSPACE "src-tauri\target\release"
-          $icon = Join-Path $env:GITHUB_WORKSPACE "src-tauri\icons\icon.ico"
-          $wxs = Join-Path $env:GITHUB_WORKSPACE "src-tauri\wix\Typr.wxs"
+          $source = Join-Path $env:GITHUB_WORKSPACE "target\release"
+          $icon = Join-Path $env:GITHUB_WORKSPACE "icons\icon.ico"
+          $wxs = Join-Path $env:GITHUB_WORKSPACE "wix\Typr.wxs"
           & (Join-Path $env:WIX_BIN "candle.exe") -nologo -arch x64 "-dVersion=$env:APP_VERSION" "-dSourceDir=$source" "-dIconPath=$icon" -out "out\Typr.wixobj" $wxs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & (Join-Path $env:WIX_BIN "light.exe") -nologo -out "out\Typr_$($env:APP_VERSION)_x64.msi" "out\Typr.wixobj"

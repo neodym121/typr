@@ -1,12 +1,15 @@
 //! One dictation from the hotkey to the paste: recording, transcription
 //! (with the local fallback), quick ask or post-processing, pasting.
 
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use crate::app::{self, AppEvent, AppHandle};
 
 use crate::audio::{self, AudioFormat, AudioRecorder, CapturedAudio, EncodedAudio};
 use crate::cleanup::cleanup_text;
+use crate::live_type::LiveTyper;
+use crate::local::tiny_engine::RealtimeTracker;
 use crate::overlay::{self, Indicator};
 use crate::selection;
 use crate::settings::{Engine, Settings};
@@ -15,6 +18,24 @@ use crate::{
     ask, history, net, paste, postprocess, transcribe_assemblyai, transcribe_groq, transcribe_local, transcribe_polza,
     translate,
 };
+
+/// Minimum buffered audio (0.8 s at 16 kHz) before running `tinylid` in realtime mode.
+const LID_MIN_SAMPLES: usize = 12_800;
+/// Extra audio waited between `tinylid` retries while waiting for speech onset (0.32 s).
+const LID_RETRY_STEP: usize = 5_120;
+/// Upper bound on pre-roll buffering before falling back to the selected pack (3 s).
+const LID_MAX_SAMPLES: usize = 48_000;
+
+/// Returns `true` when this recording should stream text directly into the
+/// focused window via TinyASR Realtime mode.
+pub fn should_use_tiny_realtime(settings: &Settings, purpose: Purpose) -> bool {
+    cfg!(target_os = "windows")
+        && settings.engine == Engine::Local
+        && settings.tiny_realtime
+        && crate::local::tiny_catalog::is_tiny_id(&settings.local_model)
+        && matches!(purpose, Purpose::Dictation | Purpose::PostProcess)
+        && !(purpose == Purpose::Dictation && ask::is_open())
+}
 
 /// Shorter recordings are almost always accidental taps; Whisper tends to
 /// hallucinate text for them.
@@ -140,6 +161,18 @@ pub struct Recorder {
     inner: Mutex<Inner>,
 }
 
+struct RealtimeHandle {
+    stop_flag: Arc<AtomicBool>,
+    cancel_flag: Arc<AtomicBool>,
+    worker: std::thread::JoinHandle<RealtimeFinished>,
+}
+
+struct RealtimeFinished {
+    raw_text: String,
+    typer: LiveTyper,
+    error: Option<String>,
+}
+
 #[derive(Default)]
 struct Inner {
     state: RecordingState,
@@ -149,6 +182,8 @@ struct Inner {
     /// The selection read for a Select&Edit recording
     /// (selection.rs generation, 0 for a dictation)
     selection_generation: u64,
+    /// Active TinyASR Realtime streaming session, when enabled for this recording
+    realtime: Option<RealtimeHandle>,
 }
 
 impl Recorder {
@@ -160,23 +195,77 @@ impl Recorder {
         self.lock().state
     }
 
+    pub fn is_realtime_active(&self) -> bool {
+        self.lock().realtime.is_some()
+    }
+
     /// Opens `microphone` and starts recording; only from `Ready`. A
     /// Select&Edit recording also starts reading the selection of the
     /// window in front, to be collected once the speech is transcribed.
-    pub fn start(&self, app: &AppHandle, microphone: &str, purpose: Purpose) -> Result<(), String> {
+    /// When `realtime_settings` is `Some`, spawns a TinyASR Realtime streaming
+    /// worker that types recognized text into the focused window as you speak.
+    pub fn start(
+        &self,
+        app: &AppHandle,
+        microphone: &str,
+        purpose: Purpose,
+        realtime_settings: Option<&Settings>,
+    ) -> Result<(), String> {
         {
             let mut inner = self.lock();
             if inner.state != RecordingState::Ready {
                 return Err(format!("Cannot start recording while {:?}", inner.state));
             }
             log::info!(
-                "Starting recording (microphone: '{}', purpose: {:?})",
+                "Starting recording (microphone: '{}', purpose: {:?}, realtime: {})",
                 microphone,
-                purpose
+                purpose,
+                realtime_settings.is_some()
             );
-            inner.microphone.start(microphone)?;
+
+            let realtime = if let Some(settings) = realtime_settings {
+                let target_hwnd = paste::foreground_window();
+                let (audio_tx, audio_rx) = mpsc::channel::<Vec<f32>>();
+                inner.microphone.start_with_tap(microphone, Some(audio_tx))?;
+                let stop_flag = Arc::new(AtomicBool::new(false));
+                let cancel_flag = Arc::new(AtomicBool::new(false));
+                let worker_stop = Arc::clone(&stop_flag);
+                let worker_cancel = Arc::clone(&cancel_flag);
+                let worker_app = app.clone();
+                let local_model = settings.local_model.clone();
+                let language_hint = settings.language_hint().map(str::to_string);
+                let tiny_auto_detect = settings.tiny_auto_detect;
+                let worker = std::thread::Builder::new()
+                    .name("tinyasr-realtime".to_string())
+                    .spawn(move || {
+                        run_tiny_realtime(
+                            worker_app,
+                            local_model,
+                            language_hint,
+                            tiny_auto_detect,
+                            target_hwnd,
+                            audio_rx,
+                            worker_stop,
+                            worker_cancel,
+                        )
+                    })
+                    .map_err(|e| {
+                        let _ = inner.microphone.stop();
+                        format!("Failed to start TinyASR realtime thread: {}", e)
+                    })?;
+                Some(RealtimeHandle {
+                    stop_flag,
+                    cancel_flag,
+                    worker,
+                })
+            } else {
+                inner.microphone.start(microphone)?;
+                None
+            };
+
             inner.state = RecordingState::Recording;
             inner.purpose = purpose;
+            inner.realtime = realtime;
             inner.selection_generation = if purpose == Purpose::SelectEdit {
                 selection::begin_capture()
             } else {
@@ -192,7 +281,7 @@ impl Recorder {
     /// Stops an unfinished recording and throws the audio away. Returns
     /// whether there was one.
     pub fn cancel(&self, app: &AppHandle) -> bool {
-        {
+        let realtime = {
             let mut inner = self.lock();
             if inner.state != RecordingState::Recording {
                 return false;
@@ -201,6 +290,11 @@ impl Recorder {
             inner.state = RecordingState::Ready;
             inner.purpose = Purpose::Dictation;
             inner.selection_generation = 0;
+            inner.realtime.take()
+        };
+        if let Some(rt) = realtime {
+            rt.cancel_flag.store(true, Ordering::Release);
+            rt.stop_flag.store(true, Ordering::Release);
         }
         // A capture still waiting for the keys to come up must not reach a
         // later recording
@@ -215,7 +309,7 @@ impl Recorder {
     /// it when it is a quick ask question.
     /// The recorder always returns to `Ready`, whether this succeeds or fails.
     pub async fn stop_and_transcribe(&self, app: &AppHandle, settings: &Settings) -> Result<Outcome, String> {
-        let (captured, purpose, selection_generation) = {
+        let (captured, purpose, selection_generation, realtime) = {
             let mut inner = self.lock();
             if inner.state != RecordingState::Recording {
                 return Err("Not currently recording".to_string());
@@ -223,18 +317,23 @@ impl Recorder {
             inner.state = RecordingState::Transcribing;
             let purpose = inner.purpose;
             let selection_generation = inner.selection_generation;
+            let realtime = inner.realtime.take();
             inner.purpose = Purpose::Dictation;
             inner.selection_generation = 0;
-            (inner.microphone.stop(), purpose, selection_generation)
+            (inner.microphone.stop(), purpose, selection_generation, realtime)
         };
         sounds::play(Sound::Stop);
         publish_state(app, RecordingState::Transcribing);
         log::info!("State: Recording → Transcribing");
 
         let started = Instant::now();
-        let result = match captured {
-            Ok(captured) => process(app, settings, captured, purpose, selection_generation).await,
-            Err(e) => Err(e),
+        let result = if let Some(rt) = realtime {
+            process_realtime(app, settings, captured, purpose, rt).await
+        } else {
+            match captured {
+                Ok(captured) => process(app, settings, captured, purpose, selection_generation).await,
+                Err(e) => Err(e),
+            }
         };
 
         self.lock().state = RecordingState::Ready;
@@ -342,36 +441,7 @@ async fn process(
     // The dictation hotkey sends its text to the model only in Always mode;
     // the post-processing hotkey always does. A dictation already in the
     // language it would be translated into isn't translated.
-    let config = &settings.post_process;
-    let sends_to_model = config.automatic() || purpose == Purpose::PostProcess;
-    let translate_to = (sends_to_model && config.translate)
-        .then_some(config.translate_to)
-        .filter(|&language| {
-            let already = translate::is_written_in(&text, language);
-            if already {
-                log::info!("The text is already in {}, not translating it", language.name());
-            }
-            !already
-        });
-
-    // A failed post-processing never loses the dictation: the text is
-    // pasted as transcribed and the error is shown afterwards
-    let mut post_process_error = None;
-    let mut processed = None;
-    let step = if config.enabled { "Post-processing" } else { "Translation" };
-    if sends_to_model && (config.enabled || translate_to.is_some()) {
-        match postprocess::process(settings, &text, translate_to).await {
-            Ok(edited) => {
-                log::info!("{} result: {}", step, edited);
-                processed = Some(edited.clone());
-                text = edited;
-            }
-            Err(e) => {
-                log::error!("{} failed, pasting the text as transcribed: {}", step, e);
-                post_process_error = Some(e);
-            }
-        }
-    }
+    let (processed, post_process_error, step) = run_post_process(settings, purpose, &mut text).await;
 
     // History keeps both texts when post-processing ran, even if it changed
     // nothing; the entry stays even if the paste fails. With the limit 0
@@ -395,6 +465,316 @@ async fn process(
 
     if let Some(e) = post_process_error {
         notify_error(app, &format!("{} failed, the text was pasted as transcribed: {}", step, e));
+    }
+
+    Ok(Outcome::Pasted(text))
+}
+
+/// Runs optional post-processing and/or translation on `text`, returning
+/// `(processed_text, error_message, step_label)`.
+async fn run_post_process(
+    settings: &Settings,
+    purpose: Purpose,
+    text: &mut String,
+) -> (Option<String>, Option<String>, &'static str) {
+    let config = &settings.post_process;
+    let sends_to_model = config.automatic() || purpose == Purpose::PostProcess;
+    let translate_to = (sends_to_model && config.translate)
+        .then_some(config.translate_to)
+        .filter(|&language| {
+            let already = translate::is_written_in(text, language);
+            if already {
+                log::info!("The text is already in {}, not translating it", language.name());
+            }
+            !already
+        });
+
+    let mut post_process_error = None;
+    let mut processed = None;
+    let step = if config.enabled { "Post-processing" } else { "Translation" };
+    if sends_to_model && (config.enabled || translate_to.is_some()) {
+        match postprocess::process(settings, text, translate_to).await {
+            Ok(edited) => {
+                log::info!("{} result: {}", step, edited);
+                processed = Some(edited.clone());
+                *text = edited;
+            }
+            Err(e) => {
+                log::error!("{} failed, keeping the text as transcribed: {}", step, e);
+                post_process_error = Some(e);
+            }
+        }
+    }
+    (processed, post_process_error, step)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_tiny_realtime(
+    app: AppHandle,
+    local_model: String,
+    language_hint: Option<String>,
+    tiny_auto_detect: bool,
+    target_hwnd: isize,
+    audio_rx: mpsc::Receiver<Vec<f32>>,
+    stop_flag: Arc<AtomicBool>,
+    cancel_flag: Arc<AtomicBool>,
+) -> RealtimeFinished {
+    let mut typer = LiveTyper::new(target_hwnd);
+    let mut tracker = RealtimeTracker::default();
+    let local_engine = app.local_engine();
+
+    let initial = match local_engine.pick_tiny_eager(&local_model, language_hint.as_deref(), tiny_auto_detect) {
+        Ok(choice) => choice,
+        Err(e) => {
+            return RealtimeFinished {
+                raw_text: String::new(),
+                typer,
+                error: Some(e),
+            };
+        }
+    };
+
+    let mut pre_roll = Vec::new();
+    let chosen = match initial {
+        Some(pair) => pair,
+        None => {
+            let mut next_lid_at = LID_MIN_SAMPLES;
+            let mut channel_closed = false;
+            loop {
+                if cancel_flag.load(Ordering::Acquire) {
+                    typer.rollback(&stop_flag);
+                    return RealtimeFinished {
+                        raw_text: String::new(),
+                        typer,
+                        error: None,
+                    };
+                }
+                match audio_rx.recv_timeout(Duration::from_millis(25)) {
+                    Ok(chunk) => pre_roll.extend_from_slice(&chunk),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => channel_closed = true,
+                }
+                while let Ok(chunk) = audio_rx.try_recv() {
+                    pre_roll.extend_from_slice(&chunk);
+                }
+
+                let stopping = channel_closed || stop_flag.load(Ordering::Acquire);
+                if !stopping && pre_roll.len() < next_lid_at {
+                    continue;
+                }
+                if pre_roll.is_empty() && stopping {
+                    return RealtimeFinished {
+                        raw_text: String::new(),
+                        typer,
+                        error: None,
+                    };
+                }
+                let allow_fallback = stopping || pre_roll.len() >= LID_MAX_SAMPLES;
+                match local_engine.load_tiny_for_realtime(
+                    &local_model,
+                    language_hint.as_deref(),
+                    tiny_auto_detect,
+                    &pre_roll,
+                    allow_fallback,
+                ) {
+                    Ok(Some(pair)) => break pair,
+                    Ok(None) => {
+                        next_lid_at = pre_roll.len() + LID_RETRY_STEP;
+                    }
+                    Err(e) => {
+                        return RealtimeFinished {
+                            raw_text: String::new(),
+                            typer,
+                            error: Some(e),
+                        };
+                    }
+                }
+            }
+        }
+    };
+
+    let (loaded, lang) = chosen;
+    let mut session = match tinyasr::Session::new(&loaded.models, &lang, tinyasr::Options::default()) {
+        Ok(session) => session,
+        Err(e) => {
+            return RealtimeFinished {
+                raw_text: String::new(),
+                typer,
+                error: Some(format!("Failed to start TinyASR realtime session: {}", e)),
+            };
+        }
+    };
+    log::info!(
+        "TinyASR realtime started (pack: '{}', lang: {})",
+        loaded.spec.id,
+        lang
+    );
+
+    if !pre_roll.is_empty() && !cancel_flag.load(Ordering::Acquire) {
+        tracker.apply_events(session.push(&pre_roll));
+        if !stop_flag.load(Ordering::Acquire) {
+            if let Err(e) = typer.apply(&tracker.live_text(), false, &stop_flag) {
+                log::warn!("Live typing failed: {}", e);
+            }
+        }
+    }
+
+    let mut batch = Vec::new();
+    let mut channel_closed = false;
+    loop {
+        if cancel_flag.load(Ordering::Acquire) {
+            typer.rollback(&stop_flag);
+            return RealtimeFinished {
+                raw_text: String::new(),
+                typer,
+                error: None,
+            };
+        }
+        batch.clear();
+        match audio_rx.recv_timeout(Duration::from_millis(25)) {
+            Ok(chunk) => batch.extend_from_slice(&chunk),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => channel_closed = true,
+        }
+        while let Ok(chunk) = audio_rx.try_recv() {
+            batch.extend_from_slice(&chunk);
+        }
+
+        if !batch.is_empty() {
+            tracker.apply_events(session.push(&batch));
+            if !cancel_flag.load(Ordering::Acquire) && !stop_flag.load(Ordering::Acquire) {
+                let live = tracker.live_text();
+                if let Err(e) = typer.apply(&live, false, &stop_flag) {
+                    log::warn!("Live typing failed: {}", e);
+                }
+            }
+        }
+        if channel_closed || stop_flag.load(Ordering::Acquire) {
+            batch.clear();
+            while let Ok(chunk) = audio_rx.try_recv() {
+                batch.extend_from_slice(&chunk);
+            }
+            if !batch.is_empty() {
+                tracker.apply_events(session.push(&batch));
+            }
+            break;
+        }
+    }
+
+    if cancel_flag.load(Ordering::Acquire) {
+        typer.rollback(&stop_flag);
+        return RealtimeFinished {
+            raw_text: String::new(),
+            typer,
+            error: None,
+        };
+    }
+
+    tracker.apply_events(session.finish());
+    RealtimeFinished {
+        raw_text: tracker.final_text(),
+        typer,
+        error: None,
+    }
+}
+
+async fn process_realtime(
+    app: &AppHandle,
+    settings: &Settings,
+    captured: Result<CapturedAudio, String>,
+    purpose: Purpose,
+    rt: RealtimeHandle,
+) -> Result<Outcome, String> {
+    rt.stop_flag.store(true, Ordering::Release);
+    let stop_flag = rt.stop_flag;
+    let worker = rt.worker;
+    let finished = app::spawn_blocking(move || worker.join())
+        .await
+        .map_err(|e| format!("TinyASR realtime stopped unexpectedly: {}", e))?
+        .map_err(|_| "TinyASR realtime worker panicked".to_string())?;
+
+    if let Some(error) = finished.error {
+        let mut typer = finished.typer;
+        let sf = Arc::clone(&stop_flag);
+        let _ = app::spawn_blocking(move || typer.rollback(&sf)).await;
+        return Err(error);
+    }
+
+    if finished.raw_text.trim().is_empty() {
+        let mut typer = finished.typer;
+        let sf = Arc::clone(&stop_flag);
+        match captured {
+            Err(e) => {
+                let _ = app::spawn_blocking(move || typer.rollback(&sf)).await;
+                return Err(e);
+            }
+            Ok(captured) if captured.duration_secs < MIN_RECORDING_SECS => {
+                let _ = app::spawn_blocking(move || typer.rollback(&sf)).await;
+                return Err("Nothing to transcribe!".to_string());
+            }
+            Ok(captured) if captured.peak <= 0.0 => {
+                let _ = app::spawn_blocking(move || typer.rollback(&sf)).await;
+                return Err(
+                    "The microphone recorded pure silence. Check that the right input device is selected and not muted."
+                        .to_string(),
+                );
+            }
+            Ok(_) => {
+                let _ = app::spawn_blocking(move || typer.rollback(&sf)).await;
+                return Ok(Outcome::Pasted(String::new()));
+            }
+        }
+    }
+
+    let duration = captured.as_ref().map_or(0.0, |c| c.duration_secs);
+    let history_audio = captured
+        .ok()
+        .and_then(|c| audio::encode_wav(&c.samples).ok())
+        .map(|bytes| history::Audio { bytes, extension: "wav".to_string() });
+
+    log::debug!("Realtime raw transcription: {:?}", finished.raw_text);
+    let mut text = cleanup_text(&finished.raw_text);
+    let transcribed = text.clone();
+    if text.is_empty() {
+        let mut typer = finished.typer;
+        let sf = Arc::clone(&stop_flag);
+        let _ = app::spawn_blocking(move || typer.rollback(&sf)).await;
+        return Ok(Outcome::Pasted(text));
+    }
+    log::info!("Transcribed text (realtime): {}", text);
+
+    let (processed, post_process_error, step) = run_post_process(settings, purpose, &mut text).await;
+
+    if settings.history_limit() > 0 {
+        history::add(
+            app,
+            history::Entry::dictation(duration, transcribed, processed, history::model_label(settings)),
+            history_audio,
+            settings.history_limit(),
+        );
+    }
+
+    if settings.append_space {
+        text.push(' ');
+    }
+
+    let mut typer = finished.typer;
+    let final_text = text.clone();
+    let applied = app::spawn_blocking(move || typer.apply(&final_text, true, &stop_flag))
+        .await
+        .map_err(|e| format!("Failed to update text in place: {}", e))??;
+    if !applied {
+        let _ = paste::copy_text(&text);
+        notify_error(
+            app,
+            "Active window changed before finishing; the final text was copied to the clipboard",
+        );
+    } else {
+        log::info!("Realtime text finalized in place");
+    }
+
+    if let Some(e) = post_process_error {
+        notify_error(app, &format!("{} failed, the text was kept as transcribed: {}", step, e));
     }
 
     Ok(Outcome::Pasted(text))

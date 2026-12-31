@@ -121,6 +121,7 @@ export component MainWindow inherits Window {
     in property <string> tiny-batch-all-text: "";
     in property <bool> tiny-show-cancel-all: false;
     in-out property <bool> tiny-auto-detect: true;
+    in-out property <bool> tiny-realtime: false;
     in-out property <string> engine-polza-model: "openai/whisper-large-v3";
     in-out property <string> engine-polza-provider: "";
     in-out property <bool> engine-fallback-local: true;
@@ -297,6 +298,7 @@ export component MainWindow inherits Window {
     callback tiny-retry-failed();
     callback tiny-reset-filter();
     callback tiny-auto-detect-toggled(bool);
+    callback tiny-realtime-toggled(bool);
     callback engine-polza-changed(string, string);
     callback engine-fallback-toggled(bool);
 
@@ -693,6 +695,7 @@ export component MainWindow inherits Window {
                                 tiny-batch-all-text: root.tiny-batch-all-text;
                                 tiny-show-cancel-all: root.tiny-show-cancel-all;
                                 tiny-auto-detect <=> root.tiny-auto-detect;
+                                tiny-realtime <=> root.tiny-realtime;
                                 groq-model-label: root.groq-model-label;
                                 groq-dropdown-open: root.active-dropdown-id == "engine-groq";
                                 assemblyai-model-label: root.assemblyai-model-label;
@@ -727,6 +730,7 @@ export component MainWindow inherits Window {
                                 tiny-retry-failed => { root.tiny-retry-failed(); }
                                 tiny-reset-filter => { root.tiny-reset-filter(); }
                                 tiny-auto-detect-toggled(v) => { root.tiny-auto-detect-toggled(v); }
+                                tiny-realtime-toggled(v) => { root.tiny-realtime-toggled(v); }
                                 open-groq-dropdown(x, y, w, h) => { root.open-dropdown("engine-groq", x, y, w, h); }
                                 open-assemblyai-dropdown(x, y, w, h) => { root.open-dropdown("engine-assemblyai", x, y, w, h); }
                                 polza-changed(m, p) => { root.engine-polza-changed(m, p); }

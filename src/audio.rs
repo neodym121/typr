@@ -4,7 +4,7 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use hound::{SampleFormat, WavSpec, WavWriter};
 use std::io::Cursor;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
 use symphonia::core::errors::Error as SymphoniaError;
@@ -62,6 +62,89 @@ struct Capture {
 // ever created and dropped under it, never used from two threads at once.
 unsafe impl Send for Capture {}
 
+/// Receives mono 16 kHz sample chunks while a recording runs (realtime ASR).
+pub type AudioTap = mpsc::Sender<Vec<f32>>;
+
+/// Converts interleaved input-device samples to mono 16 kHz chunks incrementally
+/// without discontinuities between callbacks.
+struct StreamingResampler {
+    from: u32,
+    to: u32,
+    channels: usize,
+    rem: Vec<f32>,
+    mono: Vec<f32>,
+    pos: f64,
+}
+
+impl StreamingResampler {
+    fn new(from: u32, to: u32, channels: u16) -> Self {
+        Self {
+            from: from.max(1),
+            to: to.max(1),
+            channels: usize::from(channels.max(1)),
+            rem: Vec::new(),
+            mono: Vec::new(),
+            pos: 0.0,
+        }
+    }
+
+    fn push(&mut self, interleaved: &[f32]) -> Vec<f32> {
+        if interleaved.is_empty() {
+            return Vec::new();
+        }
+        if self.channels == 1 {
+            self.mono.extend_from_slice(interleaved);
+        } else {
+            let mut slice = interleaved;
+            if !self.rem.is_empty() {
+                let need = self.channels - self.rem.len();
+                let take = need.min(slice.len());
+                self.rem.extend_from_slice(&slice[..take]);
+                slice = &slice[take..];
+                if self.rem.len() == self.channels {
+                    let sum: f32 = self.rem.iter().sum();
+                    self.mono.push(sum / self.channels as f32);
+                    self.rem.clear();
+                }
+            }
+            let whole = slice.len() / self.channels * self.channels;
+            for frame in slice[..whole].chunks_exact(self.channels) {
+                let sum: f32 = frame.iter().sum();
+                self.mono.push(sum / self.channels as f32);
+            }
+            if whole < slice.len() {
+                self.rem.extend_from_slice(&slice[whole..]);
+            }
+        }
+
+        if self.from == self.to {
+            return std::mem::take(&mut self.mono);
+        }
+        if self.mono.len() < 2 {
+            return Vec::new();
+        }
+
+        let step = f64::from(self.from) / f64::from(self.to);
+        let max_pos = (self.mono.len() - 1) as f64;
+        let est = ((max_pos - self.pos).max(0.0) / step) as usize + 1;
+        let mut out = Vec::with_capacity(est);
+        while self.pos < max_pos {
+            let left = self.pos as usize;
+            let frac = (self.pos - left as f64) as f32;
+            let a = self.mono[left];
+            let b = self.mono[left + 1];
+            out.push(a + (b - a) * frac);
+            self.pos += step;
+        }
+        let consume = (self.pos as usize).min(self.mono.len() - 1);
+        if consume > 0 {
+            self.mono.drain(..consume);
+            self.pos -= consume as f64;
+        }
+        out
+    }
+}
+
 /// Records from one microphone at a time.
 #[derive(Default)]
 pub struct AudioRecorder {
@@ -75,6 +158,12 @@ impl AudioRecorder {
     /// default input) and starts collecting its samples. A device that is
     /// gone falls back to the default one.
     pub fn start(&mut self, microphone: &str) -> Result<(), String> {
+        self.start_with_tap(microphone, None)
+    }
+
+    /// Same as [`start`], optionally forwarding mono 16 kHz chunks to `tap`
+    /// while recording.
+    pub fn start_with_tap(&mut self, microphone: &str, tap: Option<AudioTap>) -> Result<(), String> {
         // A capture left running ends here, with whatever it collected
         self.capture = None;
         lock(&self.buffer).clear();
@@ -95,10 +184,21 @@ impl AudioRecorder {
         );
 
         let sink = Arc::clone(&self.buffer);
+        let mut resampler = tap.as_ref().map(|_| {
+            StreamingResampler::new(format.sample_rate().0, TARGET_SAMPLE_RATE, format.channels())
+        });
         let stream = device
             .build_input_stream(
                 &format.config(),
-                move |data: &[f32], _: &cpal::InputCallbackInfo| lock(&sink).extend_from_slice(data),
+                move |data: &[f32], _: &cpal::InputCallbackInfo| {
+                    lock(&sink).extend_from_slice(data);
+                    if let (Some(tx), Some(rs)) = (tap.as_ref(), resampler.as_mut()) {
+                        let chunk = rs.push(data);
+                        if !chunk.is_empty() {
+                            let _ = tx.send(chunk);
+                        }
+                    }
+                },
                 |e| log::error!("Audio stream error: {}", e),
                 None,
             )
@@ -623,5 +723,33 @@ mod tests {
     fn test_to_dbfs() {
         assert_eq!(to_dbfs(1.0), 0.0);
         assert!(to_dbfs(0.0).is_infinite());
+    }
+
+    #[test]
+    fn test_streaming_resampler_matches_batch() {
+        let mut interleaved = Vec::new();
+        for i in 0..4800 {
+            let t = i as f32 / 48_000.0;
+            let left = (t * 440.0 * std::f32::consts::TAU).sin() * 0.4;
+            let right = (t * 220.0 * std::f32::consts::TAU).sin() * 0.2;
+            interleaved.push(left);
+            interleaved.push(right);
+        }
+        let mut rs = StreamingResampler::new(48_000, TARGET_SAMPLE_RATE, 2);
+        let mut streamed = Vec::new();
+        for chunk in interleaved.chunks(333) {
+            streamed.extend(rs.push(chunk));
+        }
+        let mono = mix_to_mono(interleaved, 2);
+        let batch = resample(&mono, 48_000, TARGET_SAMPLE_RATE);
+        assert!((streamed.len() as isize - batch.len() as isize).abs() <= 1);
+        let common = streamed.len().min(batch.len());
+        assert!(common > 1500);
+        for i in 0..common {
+            assert!((streamed[i] - batch[i]).abs() < 1e-4, "mismatch at {i}: {} vs {}", streamed[i], batch[i]);
+        }
+
+        let mut direct = StreamingResampler::new(TARGET_SAMPLE_RATE, TARGET_SAMPLE_RATE, 1);
+        assert_eq!(direct.push(&[0.1, 0.2, 0.3]), vec![0.1, 0.2, 0.3]);
     }
 }

@@ -600,14 +600,32 @@ pub fn resume_hotkeys(app: &AppHandle) {
 
 fn begin_recording(app: &AppHandle, purpose: Purpose) -> Result<(), String> {
     let settings = app.settings();
-    if let Err(e) = app.recorder().start(app, &settings.microphone, purpose) {
+    let use_realtime = recorder::should_use_tiny_realtime(&settings, purpose);
+    let realtime_settings = use_realtime.then_some(&settings);
+    // In realtime mode install the user-mode WH_KEYBOARD_LL hook before
+    // opening the microphone so held-key repeats cannot leak in while the
+    // stream initializes.
+    if use_realtime {
+        let target_hwnd = paste::foreground_window();
+        let handle = app.clone();
+        if let Err(e) = escape_key::start_realtime(target_hwnd, move || cancel_recording(&handle)) {
+            log::warn!("Realtime key guard unavailable (Escape won't cancel either): {}", e);
+        }
+    }
+    if let Err(e) = app
+        .recorder()
+        .start(app, &settings.microphone, purpose, realtime_settings)
+    {
+        if use_realtime {
+            escape_key::stop();
+        }
         log::error!("Failed to start recording: {}", e);
         recorder::notify_error(app, &e);
         return Err(e);
     }
     // While the user speaks: the local model loads, or the connections to
-    // the cloud open
-    if settings.engine == Engine::Local {
+    // the cloud open (TinyASR realtime loads its own pack on its worker thread)
+    if settings.engine == Engine::Local && !use_realtime {
         app.local_engine().preload(
             &settings.local_model,
             &settings.local_backend,
@@ -617,27 +635,46 @@ fn begin_recording(app: &AppHandle, purpose: Purpose) -> Result<(), String> {
     recorder::warm_up_connections(&settings);
     // Quick ask: the selection is read meanwhile, it decides what this is.
     // Select&Edit: the recorder reads it, it is what the speech is about.
-    if purpose == Purpose::Dictation {
+    // Realtime typing modifies the focused field directly, so it does not
+    // start selection capture (Quick Ask follow-ups still work while open).
+    if purpose == Purpose::Dictation && !use_realtime {
         ask::recording_started(&settings);
     }
-    // Escape in the middle of it throws the recording away: the cancel sound
-    // plays and nothing is transcribed, pasted or kept in History
-    let handle = app.clone();
-    if let Err(e) = escape_key::start(move || cancel_recording(&handle)) {
-        log::warn!("Escape won't cancel the recording: {}", e);
+    // Escape in the middle of a non-realtime recording throws it away: the
+    // cancel sound plays and nothing is transcribed, pasted or kept in History
+    if !use_realtime {
+        let handle = app.clone();
+        if let Err(e) = escape_key::start(move || cancel_recording(&handle)) {
+            log::warn!("Escape won't cancel the recording: {}", e);
+        } else if app.recorder().state() != RecordingState::Recording {
+            // The recording ended while the hook was installing
+            escape_key::stop();
+        }
     } else if app.recorder().state() != RecordingState::Recording {
-        // The recording ended while the hook was installing
         escape_key::stop();
     }
     Ok(())
 }
 
 async fn finish_recording(app: &AppHandle) -> Result<String, String> {
-    // The recording is over: Escape is its usual self again, and it must not
-    // swallow keys while the text is transcribed
-    escape_key::stop();
+    let keep_typing_guard = app.recorder().is_realtime_active();
+    if keep_typing_guard {
+        // The recording is over so Escape no longer cancels, but keep
+        // swallowing physical non-modifier key-downs aimed at the target
+        // window until the final in-place replacement (including any
+        // post-processing) completes.
+        escape_key::set_cancel_enabled(false);
+    } else {
+        // The recording is over: Escape is its usual self again, and it must not
+        // swallow keys while the text is transcribed
+        escape_key::stop();
+    }
     let settings = app.settings();
-    match app.recorder().stop_and_transcribe(app, &settings).await? {
+    let result = app.recorder().stop_and_transcribe(app, &settings).await;
+    if keep_typing_guard {
+        escape_key::stop();
+    }
+    match result? {
         Outcome::Pasted(text) => {
             if !text.is_empty() {
                 // Right after the paste the target window is still in front

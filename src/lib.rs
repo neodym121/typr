@@ -23,6 +23,7 @@ pub mod fullscreen;
 pub mod overlay;
 pub mod sounds;
 pub mod paste;
+pub mod live_type;
 pub mod postprocess;
 pub mod translate;
 pub mod ask;

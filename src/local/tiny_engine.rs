@@ -148,6 +148,77 @@ pub fn choose_lang_in_pack(
         .to_string()
 }
 
+/// Tracks committed and provisional words emitted by `tinyasr::Session` and
+/// formats the live text shown while speaking and the final text on stop.
+#[derive(Default)]
+pub struct RealtimeTracker {
+    committed: Vec<tinyasr::Word>,
+    open: Vec<tinyasr::Word>,
+    tail: Vec<tinyasr::Word>,
+}
+
+impl RealtimeTracker {
+    pub fn apply_events(&mut self, events: Vec<tinyasr::Event>) {
+        for event in events {
+            match event {
+                tinyasr::Event::Commit(words) => self.committed.extend(words),
+                tinyasr::Event::Replace(words) => {
+                    self.committed = words;
+                    self.open.clear();
+                    self.tail.clear();
+                }
+                tinyasr::Event::Partial { open, tail } => {
+                    self.open = open;
+                    self.tail = tail;
+                }
+                tinyasr::Event::Eou { .. } => {}
+            }
+        }
+    }
+
+    /// Single-line text suitable for live insertion during speech.
+    /// Collapses newlines to spaces and suppresses the provisional trailing
+    /// `"..."` marker added by `tinyasr::Session` during mid-sentence pauses.
+    pub fn live_text(&self) -> String {
+        let has_partial = !self.open.is_empty() || !self.tail.is_empty();
+        let mut all = Vec::with_capacity(self.committed.len() + self.open.len() + self.tail.len());
+        all.extend_from_slice(&self.committed);
+        all.extend_from_slice(&self.open);
+        all.extend_from_slice(&self.tail);
+        if has_partial {
+            if let Some(last) = all.last_mut() {
+                if let Some(stripped) = last.text.strip_suffix("...") {
+                    if !stripped.is_empty() {
+                        last.text = stripped.to_string();
+                    }
+                }
+            }
+        }
+        let joined = join_words(&all);
+        if !joined.contains(['\r', '\n']) {
+            return joined;
+        }
+        joined
+            .split(['\r', '\n'])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Final transcript after `Session::finish()` (preserves `tinypar` newlines).
+    pub fn final_text(&self) -> String {
+        if self.open.is_empty() && self.tail.is_empty() {
+            return join_words(&self.committed);
+        }
+        let mut all = Vec::with_capacity(self.committed.len() + self.open.len() + self.tail.len());
+        all.extend_from_slice(&self.committed);
+        all.extend_from_slice(&self.open);
+        all.extend_from_slice(&self.tail);
+        join_words(&all)
+    }
+}
+
 /// Joins decoded TinyASR words respecting `word.join` and newline tokens.
 pub fn join_words(words: &[tinyasr::Word]) -> String {
     let mut out = String::new();
@@ -200,5 +271,31 @@ mod tests {
             "First.\n\nSecond."
         );
         assert_eq!(join_words(&[]), "");
+    }
+
+    #[test]
+    fn test_realtime_tracker_commit_partial_and_replace() {
+        let mut tracker = super::RealtimeTracker::default();
+        tracker.apply_events(vec![tinyasr::Event::Partial {
+            open: vec![w("Hello", false)],
+            tail: vec![w("world...", false)],
+        }]);
+        assert_eq!(tracker.live_text(), "Hello world");
+
+        tracker.apply_events(vec![
+            tinyasr::Event::Commit(vec![w("Hello", false), w("world.", false)]),
+            tinyasr::Event::Partial { open: vec![], tail: vec![] },
+        ]);
+        assert_eq!(tracker.live_text(), "Hello world.");
+        assert_eq!(tracker.final_text(), "Hello world.");
+
+        tracker.apply_events(vec![tinyasr::Event::Replace(vec![
+            w("Hello", false),
+            w("world.", false),
+            w("\n\n", true),
+            w("Next.", false),
+        ])]);
+        assert_eq!(tracker.live_text(), "Hello world. Next.");
+        assert_eq!(tracker.final_text(), "Hello world.\n\nNext.");
     }
 }

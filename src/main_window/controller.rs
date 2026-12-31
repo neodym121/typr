@@ -2661,6 +2661,7 @@ impl Controller {
         self.ui
             .set_tiny_total_count_text(tiny_catalog::PACKS.len().to_string().into());
         self.ui.set_tiny_auto_detect(self.settings.tiny_auto_detect);
+        self.ui.set_tiny_realtime(self.settings.tiny_realtime);
 
         let installed_ids: HashSet<&str> = status
             .tiny_packs
@@ -4860,6 +4861,13 @@ pub fn bind_callbacks(ui: &ui::MainWindow) {
     ui.on_tiny_auto_detect_toggled(move |value| {
         super::post(move |ctrl| {
             ctrl.settings.tiny_auto_detect = value;
+            ctrl.save_quietly();
+            ctrl.render_tiny();
+        });
+    });
+    ui.on_tiny_realtime_toggled(move |value| {
+        super::post(move |ctrl| {
+            ctrl.settings.tiny_realtime = value;
             ctrl.save_quietly();
             ctrl.render_tiny();
         });

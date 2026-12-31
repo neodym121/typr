@@ -39,14 +39,13 @@ Typr is a lightweight desktop dictation app for Windows.
 GitHub Actions (`.github/workflows/build.yml`) builds the release and attaches two files to the GitHub Release when a `v*` tag is pushed: the `.msi` installer (`Typr_<version>_x64.msi`) and the portable `.exe` (`Typr_<version>_x64_portable.exe`). A manual workflow run uploads the same two files as a workflow artifact.
 
 ```bash
-git tag v4.2.0
-git push origin v4.2.0
+git tag v4.2.1
+git push origin v4.2.1
 ```
 
 Local development needs only Rust:
 
 ```bash
-cd src-tauri
 cargo run
 ```
 

@@ -1,7 +1,7 @@
 //! Short cues at the steps of a recording: one when it starts, one when it
 //! ends, one when it is thrown away (`sounds` in Basics).
 //!
-//! The WAV files in `src-tauri/sounds` are embedded into the executable, so
+//! The WAV files in `sounds/` are embedded into the executable, so
 //! nothing is read from disk or shipped beside it. They play at 30% of their
 //! recorded volume. On Windows the system's `PlaySound` plays them
 //! asynchronously; other platforms stay silent.

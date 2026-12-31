@@ -85,7 +85,7 @@ struct LoadedModel {
 
 enum ActiveModel {
     Gguf(LoadedModel),
-    Tiny(LoadedTiny),
+    Tiny(Arc<LoadedTiny>),
 }
 
 /// The model in memory, as the UI shows it.
@@ -419,7 +419,7 @@ impl LocalEngine {
             device: "CPU".to_string(),
             fallback: None,
         });
-        *slot = Some(ActiveModel::Tiny(loaded));
+        *slot = Some(ActiveModel::Tiny(Arc::new(loaded)));
         self.notify_changed();
         Ok(())
     }
@@ -521,6 +521,132 @@ impl LocalEngine {
         let spec = Self::model_for(model);
         let mut slot = lock(&self.inner.model);
         self.ensure_model(&mut slot, spec, backend)
+    }
+
+    /// Picks and loads the TinyASR pack and language immediately when `tinylid`
+    /// is not needed (single pack with single language, auto-detect off,
+    /// matching explicit language hint, or `tinylid` missing). Returns
+    /// `Ok(None)` when `tinylid` should inspect the first moment of speech.
+    pub fn pick_tiny_eager(
+        &self,
+        model: &str,
+        language: Option<&str>,
+        auto_detect: bool,
+    ) -> Result<Option<(Arc<LoadedTiny>, String)>, String> {
+        let pack_id = tiny_catalog::strip_prefix(model)
+            .ok_or_else(|| "TinyASR realtime requires a TinyASR model".to_string())?;
+        let installed = self.installed_tiny_specs();
+        if installed.is_empty() {
+            return Err(format!(
+                "TinyASR pack '{}' isn't downloaded yet. Download it in Engine → Local → TinyASR",
+                pack_id
+            ));
+        }
+        let preferred = tiny_catalog::pack(pack_id)
+            .filter(|p| runtime::is_tiny_pack_installed(self.paths(), p))
+            .unwrap_or(installed[0]);
+
+        let hint_match = language.and_then(|hint| {
+            let h = hint.trim().to_ascii_lowercase();
+            let h_base = h.split(['-', '_']).next().unwrap_or(&h);
+            preferred.codes.iter().copied().find(|code| {
+                let c = code.to_ascii_lowercase();
+                let c_base = c.split(['-', '_']).next().unwrap_or(&c);
+                c == h || c_base == h_base
+            })
+        });
+        let needs_lid = auto_detect
+            && hint_match.is_none()
+            && (installed.len() >= 2 || preferred.codes.len() > 1);
+        if needs_lid {
+            if runtime::is_tiny_helper_installed(self.paths(), &tiny_catalog::TINYLID) {
+                return Ok(None);
+            }
+            self.fetch_missing_tiny_helpers(true);
+        }
+
+        self.inner.generation.fetch_add(1, Ordering::SeqCst);
+        let mut slot = lock(&self.inner.model);
+        self.ensure_tiny_pack(&mut slot, preferred)?;
+        let Some(ActiveModel::Tiny(loaded)) = slot.as_ref().map(|m| m) else {
+            return Err("TinyASR pack failed to stay loaded".to_string());
+        };
+        let loaded = Arc::clone(loaded);
+        let lang = match hint_match {
+            Some(code) => code.to_string(),
+            None => tiny_engine::choose_lang_in_pack(&loaded, None, language, &[]),
+        };
+        Ok(Some((loaded, lang)))
+    }
+
+    /// Runs `tinylid` on `samples` (when needed and ready), loads the chosen
+    /// TinyASR pack, and returns `(pack, lang)`. When `allow_fallback` is
+    /// false and `tinylid` finds no speech yet, returns `Ok(None)` so the
+    /// caller can buffer slightly longer.
+    pub fn load_tiny_for_realtime(
+        &self,
+        model: &str,
+        language: Option<&str>,
+        auto_detect: bool,
+        samples: &[f32],
+        allow_fallback: bool,
+    ) -> Result<Option<(Arc<LoadedTiny>, String)>, String> {
+        let pack_id = tiny_catalog::strip_prefix(model)
+            .ok_or_else(|| "TinyASR realtime requires a TinyASR model".to_string())?;
+        let installed = self.installed_tiny_specs();
+        if installed.is_empty() {
+            return Err(format!(
+                "TinyASR pack '{}' isn't downloaded yet. Download it in Engine → Local → TinyASR",
+                pack_id
+            ));
+        }
+        let preferred = tiny_catalog::pack(pack_id)
+            .filter(|p| runtime::is_tiny_pack_installed(self.paths(), p))
+            .unwrap_or(installed[0]);
+
+        let needs_lid = auto_detect && (installed.len() >= 2 || preferred.codes.len() > 1);
+        let lid_ready = needs_lid && self.ensure_tiny_lid().is_ok();
+
+        let (chosen_spec, forced_lang) = if lid_ready && installed.len() >= 2 {
+            let guard = lock(&self.inner.tiny_lid);
+            match guard.as_ref().and_then(|lid| tiny_engine::detect_pack_and_lang(lid, samples, &installed)) {
+                Some((spec, code)) => (spec, Some(code)),
+                None if !allow_fallback => return Ok(None),
+                None => (preferred, None),
+            }
+        } else {
+            (preferred, None)
+        };
+
+        self.inner.generation.fetch_add(1, Ordering::SeqCst);
+        let mut slot = lock(&self.inner.model);
+        self.ensure_tiny_pack(&mut slot, chosen_spec)?;
+        let Some(ActiveModel::Tiny(loaded)) = slot.as_ref() else {
+            return Err("TinyASR pack failed to stay loaded".to_string());
+        };
+        let loaded = Arc::clone(loaded);
+        let lang = match forced_lang {
+            Some(code) => code,
+            None => {
+                let lid_guard = lock(&self.inner.tiny_lid);
+                if lid_ready && !allow_fallback && loaded.models.langs().len() > 1 {
+                    if let Some(lid) = lid_guard.as_ref() {
+                        if let Some((detected, prob)) = lid.detect(samples, &loaded.models.langs()) {
+                            log::info!(
+                                "tinylid picked '{}' (p={:.2}) inside pack '{}'",
+                                detected,
+                                prob,
+                                loaded.spec.id
+                            );
+                            return Ok(Some((loaded, detected)));
+                        }
+                        return Ok(None);
+                    }
+                }
+                tiny_engine::choose_lang_in_pack(&loaded, lid_guard.as_ref(), language, samples)
+            }
+        };
+        Ok(Some((loaded, lang)))
     }
 
     fn transcribe_tiny_blocking(
